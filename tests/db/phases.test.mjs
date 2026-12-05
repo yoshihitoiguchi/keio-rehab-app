@@ -945,6 +945,122 @@ ok(calls45.some((r) => r.b === "選手が次の PHASE に進みました"), "[v4
 ok(!calls45.some((r) => /本人|PHASE 4|3/.test(r.b || "")), "[v45] 通知に選手名・PHASE の番号は入らない");
 await db.exec("delete from phase_advances; delete from net.calls");
 
+
+// ===== v47：怪我を別の記録に・毎日の記録・組織ごとの設定・基準に当たった記録と通知 =====
+// 本番に合わせて、この段階で使う列を用意する
+await db.exec(`alter table players add column if not exists reinjury_date date, add column if not exists imaging_findings text,
+    add column if not exists checklist jsonb default '[]', add column if not exists created_at timestamptz default now(),
+    add column if not exists support_status text, add column if not exists support_assignee_role text;
+  alter table protocols add column if not exists phases jsonb default '[]';
+  alter table reports add column if not exists sleep_quality int, add column if not exists mental int, add column if not exists created_at timestamptz default now();
+  create table if not exists treatments (id bigint generated always as identity primary key, player_id text references players(id) on delete cascade, type text);
+  grant select, insert, update, delete on treatments to authenticated;`);
+await db.exec(`insert into players (id, org_id, name, pin, protocol_id, current_phase, injury_date, completed_at) values
+  ('p47-inj','comm-b','怪我の選手','0000','comm-b-proto-hamstring-10', 4, '2026-11-01', null),
+  ('p47-done','comm-b','復帰した選手','0000','comm-b-proto-hamstring-10', 10, '2026-09-01', '2026-11-20')
+  on conflict do nothing;
+  update players set protocol_id = null where id = 'p-b2';
+  insert into phase_history (player_id, protocol_id, phase_number, entered_at) values ('p47-inj','comm-b-proto-hamstring-10',4, now());`);
+const before47 = (await db.query("select id, protocol_id, current_phase, injury_date, completed_at from players order by id")).rows;
+ok(!(await run("supabase_migration_v47_condition.sql")), "[v47] 適用 1 回目");
+ok(!(await run("supabase_migration_v47_condition.sql")), "[v47] 適用 2 回目（冪等）");
+const after47 = (await db.query("select id, protocol_id, current_phase, injury_date, completed_at from players order by id")).rows;
+ok(JSON.stringify(before47) === JSON.stringify(after47), "[v47] 既存の選手の値（プロトコル・PHASE・受傷日・復帰日）は変わらない");
+ok((await db.query("select count(*)::int n from players where protocol_id is not null and current_injury_id is null")).rows[0].n === 0
+   && (await db.query("select count(*)::int n from injuries i join players p on p.current_injury_id = i.id")).rows[0].n
+      === (await db.query("select count(*)::int n from players where protocol_id is not null")).rows[0].n,
+   "[v47] プロトコルのある選手には1人1件ずつ、いまの怪我ができる");
+ok((await db.query("select count(*)::int n from injuries")).rows[0].n === (await db.query("select count(*)::int n from players where protocol_id is not null")).rows[0].n,
+   "[v47] 2回流しても怪我は増えない");
+const inj47 = (await db.query("select i.status, i.current_phase, i.injury_date::text d from injuries i join players p on p.current_injury_id = i.id where p.id = 'p47-inj'")).rows[0];
+ok(inj47?.status === "active" && inj47.current_phase === 4 && inj47.d === "2026-11-01", "[v47] 進行中の選手の怪我は active・PHASE と受傷日を写す " + JSON.stringify(inj47));
+ok((await db.query("select i.status from injuries i join players p on p.current_injury_id = i.id where p.id = 'p47-done'")).rows[0]?.status === "completed",
+   "[v47] 復帰した選手の怪我は completed");
+ok((await db.query("select count(*)::int n from injuries where player_id = 'p-b2'")).rows[0].n === 0, "[v47] プロトコルのない選手には怪我を作らない");
+ok((await db.query("select count(*)::int n from phase_history h join players p on p.id = h.player_id where h.player_id = 'p47-inj' and h.injury_id = p.current_injury_id")).rows[0].n >= 1,
+   "[v47] 今ある PHASE の履歴も、いまの怪我にひもづく");
+// 更新前の画面の操作（players を直接書き換える）が、いまの怪我に写る
+ok(!(await as(U4, "update players set current_phase = 5 where id = 'p47-inj'")).error
+   && (await db.query("select i.current_phase from injuries i join players p on p.current_injury_id = i.id where p.id = 'p47-inj'")).rows[0].current_phase === 5,
+   "[v47] PHASE を進めると、いまの怪我の PHASE も進む");
+ok(!(await as(U4, "insert into gate_item_checks (player_id, phase_number, item_index, checker_role, result) values ('p47-inj', 5, 0, 'self', true)")).error
+   && (await db.query("select count(*)::int n from gate_item_checks g join players p on p.id = g.player_id where g.player_id = 'p47-inj' and g.injury_id = p.current_injury_id")).rows[0].n === 1,
+   "[v47] 新しい GATE のチェックには、いまの怪我の番号が自動で付く");
+ok(!(await as(U4, "insert into players (id, org_id, name, pin, protocol_id, current_phase, injury_date) values ('p47-old','comm-b','更新前の画面で登録','0000','comm-b-proto-hamstring-10',1,'2026-12-01')")).error
+   && (await db.query("select count(*)::int n from injuries i join players p on p.current_injury_id = i.id where p.id = 'p47-old'")).rows[0].n === 1,
+   "[v47] 更新前の画面でプロトコルつきの選手を登録しても、怪我の行ができる");
+ok(!(await as(U4, "insert into players (id, org_id, name, pin) values ('p47-new','comm-b','怪我のない新しい選手','0000')")).error
+   && (await db.query("select count(*)::int n from injuries where player_id = 'p47-new'")).rows[0].n === 0,
+   "[v47] プロトコルなしで選手を登録できる（怪我は作らない）");
+// 怪我の登録
+await db.exec(`update protocols set phases = '[{"title":"P1","conditions":["a","b","c"]},{"title":"P2","conditions":["d"]}]' where id = 'comm-b-proto-hamstring-10'`);
+const newInj = one(await as(U4, "select public.injury_start('p47-new', 'comm-b-proto-hamstring-10', '2026-12-03', '右ハムストリング')"));
+const pNew = (await db.query("select protocol_id, current_phase, checklist::text c, injury_date::text d, current_injury_id from players where id = 'p47-new'")).rows[0];
+ok(Number(newInj) > 0 && pNew.protocol_id === "comm-b-proto-hamstring-10" && pNew.current_phase === 1 && pNew.c === "[false, false, false]"
+   && pNew.d === "2026-12-03" && Number(pNew.current_injury_id) === Number(newInj), "[v47] 怪我を登録すると、PHASE 1 から始まる " + JSON.stringify(pNew));
+ok((await db.query(`select count(*)::int n from phase_history where player_id = 'p47-new' and phase_number = 1 and injury_id = ${Number(newInj)}`)).rows[0].n === 1,
+   "[v47] 怪我の登録で PHASE 1 の履歴ができる");
+const injDone = (await db.query("select current_injury_id id from players where id = 'p47-done'")).rows[0].id;
+ok(!!one(await as(U4, "select public.injury_start('p47-done', 'comm-b-proto-hamstring-10', '2026-12-04')"))
+   && (await db.query(`select status from injuries where id = ${injDone}`)).rows[0].status === "completed"
+   && (await db.query("select count(*)::int n from injuries where player_id = 'p47-done'")).rows[0].n === 2
+   && (await db.query("select completed_at is null v from players where id = 'p47-done'")).rows[0].v === true,
+   "[v47] 復帰した選手が新しく怪我をすると、前の怪我は残り、新しい怪我が始まる");
+ok(!!(await as(U1, "select public.injury_start('p47-new', 'comm-b-proto-hamstring-10', '2026-12-03')")).error
+   && !!(await as(null, "select public.injury_start('p47-new', 'comm-b-proto-hamstring-10', '2026-12-03')")).error,
+   "[v47] ほかの組織・匿名キーからは怪我を登録できない");
+ok(!!(await as(U4, "select public.injury_start('p47-new', 'op', '2026-12-03')")).error, "[v47] ほかの組織のプロトコルでは登録できない");
+ok((await as(U1, "select * from injuries where org_id = 'comm-b'")).rows?.length === 0 && !!(await as(null, "select * from injuries")).error, "[v47] ほかの組織・匿名キーからは怪我の記録を読めない");
+// 組織の設定
+ok((await db.query("select count(*)::int n from org_condition_settings")).rows[0].n === (await db.query("select count(*)::int n from organizations")).rows[0].n,
+   "[v47] 今ある組織すべてに設定の行ができる");
+ok((await as(U4, "select monitoring_days, criteria->'pain_min'->>'value' v from org_condition_settings where org_id = 'comm-b'")).rows?.[0]?.monitoring_days === 28,
+   "[v47] 見守りの日数の初期値は 28 日（仮）");
+ok(!(await as(U4, "update org_condition_settings set monitoring_days = 14 where org_id = 'comm-b'")).error
+   && (await db.query("select monitoring_days from org_condition_settings where org_id = 'comm-b'")).rows[0].monitoring_days === 14,
+   "[v47] 組織の人は設定を変えられる");
+ok((await as(U1, "select * from org_condition_settings where org_id = 'comm-b'")).rows?.length === 0
+   && (await as(U1, "update org_condition_settings set monitoring_days = 1 where org_id = 'comm-b' returning org_id")).rows?.length === 0,
+   "[v47] ほかの組織の設定は読めない・変えられない");
+await db.exec("insert into organizations (id, name) values ('org47', '新しい組織')");
+ok((await db.query("select count(*)::int n from org_condition_settings where org_id = 'org47'")).rows[0].n === 1, "[v47] 新しい組織にも設定の行ができる");
+await db.exec("delete from organizations where id = 'org47'");
+// 毎日の記録と基準
+await db.exec("delete from net.calls");
+const rep47 = (d, extra) => as(U4, `insert into reports (player_id, date, vas, mental, sleep_hours, condition, practice_minutes, entered_by) values ('p47-new', '${d}', ${extra}) returning id`);
+const r1 = await rep47("2026-12-01", "1, 3, 5.5, 'good', 90, 'self'");
+ok(!r1.error, "[v47] 睡眠時間・体調・練習時間・入力した人つきの日報を出せる " + (r1.error || ""));
+ok(!!(await as(U4, "insert into reports (player_id, date, vas, mental, condition) values ('p47-new','2026-12-01',0,3,'so-so')")).error
+   && !!(await as(U4, "insert into reports (player_id, date, vas, mental, sleep_hours) values ('p47-new','2026-12-01',0,3,30)")).error,
+   "[v47] 体調は良い／悪い、睡眠時間は 0〜24 だけ");
+const r1id = r1.rows[0].id;
+ok(!(await as(U4, `insert into report_pain_sites (report_id, player_id, site, intensity) values (${r1id}, 'p47-new', 'hamstring_back_r', 1)`)).error
+   && !!(await as(U4, `insert into report_pain_sites (report_id, player_id, site, intensity) values (${r1id}, 'p47-new', 'knee_r', 11)`)).error
+   && !!(await as(U4, `insert into report_pain_sites (report_id, player_id, site, intensity) values (${r1id}, 'p-b1', 'knee_r', 2)`)).error,
+   "[v47] 痛みの部位と強さ（1〜10）を記録できる。ほかの選手の日報には付けられない");
+ok((await db.query(`select count(*)::int n from condition_alerts where report_id = ${r1id}`)).rows[0].n === 0, "[v47] 基準に当たらない日報には何も付かない");
+await rep47("2026-12-02", "2, 3, 5, 'good', 60, 'self'");
+const r3 = (await rep47("2026-12-03", "6, 2, 5, 'bad', 0, 'staff'")).rows[0].id;
+const al3 = (await db.query(`select rule, fact from condition_alerts where report_id = ${r3} order by rule`)).rows;
+ok(JSON.stringify(al3.map((a) => a.rule)) === JSON.stringify(["condition_bad", "pain_days", "pain_min", "sleep_short"]),
+   "[v47] 痛み5以上・痛み3日・睡眠6時間未満3日・体調悪い に当たる " + JSON.stringify(al3));
+ok(al3.find((a) => a.rule === "pain_min")?.fact === "痛み 6" && al3.find((a) => a.rule === "sleep_short")?.fact === "睡眠 6時間未満 3日",
+   "[v47] 当たった事実を残す");
+const calls47 = (await db.query("select body->>'body' b from net.calls")).rows;
+ok(calls47.some((c) => c.b === "基準に当たる記録があります") && !calls47.some((c) => /6|悪い|睡眠|選手/.test(c.b || "")),
+   "[v47] 指導者に通知する（名前・数値は入れない） " + JSON.stringify(calls47));
+await db.exec("delete from net.calls");
+await as(U4, `update reports set sleep_hours = 5 where id = ${r3}`);
+ok((await db.query("select count(*)::int n from net.calls")).rows[0].n === 0, "[v47] 同じ日報を直しても、同じ基準ではもう一度通知しない");
+await db.exec("update org_condition_settings set criteria = jsonb_set(criteria, '{pain_min,value}', '7') where org_id = 'comm-b'");
+await as(U4, `update reports set vas = 6 where id = ${r3}`);
+ok(!(await db.query(`select rule from condition_alerts where report_id = ${r3}`)).rows.some((a) => a.rule === "pain_min"), "[v47] 基準の値は組織の設定から読む（7 にすると 6 は当たらない）");
+ok((await as(U1, "select * from condition_alerts")).rows?.length === 0 && !!(await as(U4, `insert into condition_alerts (report_id, player_id, rule, fact) values (${r3}, 'p47-new', 'x', 'x')`)).error,
+   "[v47] ほかの組織からは読めない。アプリからは書けない");
+await db.exec("update org_condition_settings set criteria = '{}'::jsonb where org_id = 'comm-b'");
+ok(!(await rep47("2026-12-04", "9, 1, 3, 'bad', 0, 'self'")).error, "[v47] 基準をすべて外しても日報は出せる");
+await db.exec("update org_condition_settings set criteria = public.resprint_default_condition_criteria(), monitoring_days = 28 where org_id = 'comm-b'; delete from net.calls; delete from gate_item_checks where player_id = 'p47-inj'");
+
 // ===== ④ finalize =====
 ok(!(await run("supabase_migration_v17_finalize.sql")), "[④] v17_finalize の実行 1 回目");
 ok(!(await run("supabase_migration_v17_finalize.sql")), "[④] v17_finalize の実行 2 回目（冪等）");

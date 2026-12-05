@@ -172,7 +172,15 @@ function respond(st, url, method, body) {
     if (method === "POST") { const added = (Array.isArray(json) ? json : [json]).map((r, i) => ({ id: `slot-${st.slots.length + 1 + i}`, booked_by: null, zoom_url: null, ...r })); st.slots.push(...added); return added; }
     return st.slots;
   }
-  if (p === "/rest/v1/reports" && method === "POST") { st.reports = [...(st.reports || []), { id: 900, created_at: iso(new Date()), ...json }]; return [json]; }
+  if (p === "/rest/v1/reports" && method === "POST") { const row = { id: 900 + (st.reports || []).length, created_at: iso(new Date()), ...json }; st.reports = [...(st.reports || []), row]; return [row]; }
+  // v15.40：毎日のコンディション（v47）
+  if (p === "/rest/v1/org_condition_settings") {
+    if (method === "POST") { st.condSettings = json; return [json]; }
+    return st.condSettings ? [st.condSettings] : [];
+  }
+  if (p === "/rest/v1/condition_alerts") return st.alerts || [];
+  if (p === "/rest/v1/report_pain_sites" && method === "POST") { st.painSites = [...(st.painSites || []), ...json]; return json; }
+  if (p === "/rest/v1/rpc/injury_start") { st.injuryStart = json; return 77; }
   if (p === "/rest/v1/messages") {
     if (method === "POST" && Array.isArray(json)) { const rows = json.map((j, i) => ({ id: 300 + i, is_read: false, created_at: iso(new Date()), ...j })); st.messages.push(...rows); return rows; }
     if (method === "POST") { const row = { id: 100 + st.messages.length, is_read: false, created_at: iso(new Date()), ...json }; st.messages.push(row); return [row]; }
@@ -487,7 +495,7 @@ try {
     ok(firstCard === true, "「今日やること」は濃い色のカードで目立たせている");
     await clickText(p, "今日の日報を送る"); await sleep(500);
     t = await text(p);
-    ok(t.includes("今日のコンディション報告") && t.includes("これまでの記録") && (await p.$$("svg polyline, svg path")).length > 0, "日報タブに移動し、これまでの記録のグラフがある");
+    ok(t.includes("今日のコンディション") && t.includes("これまでの記録") && (await p.$$("svg polyline, svg path")).length > 0, "日報タブに移動し、これまでの記録のグラフがある");
     {
       const svgText = await p.$eval('svg[aria-label="コンディションの推移"]', (s) => s.textContent);
       ok(["0", "5", "10"].every((v) => svgText.includes(v)) && svgText.includes(`${Number(day(-3).slice(5, 7))}/${Number(day(-3).slice(8, 10))}`), "グラフに目盛り（0・5・10）と日付が出る");
@@ -498,7 +506,7 @@ try {
       if (process.env.SHOT_DIR) await p.screenshot({ path: process.env.SHOT_DIR + "/trend-player.png", fullPage: true });
       await clickText(p, "疲労度", "button"); await sleep(200);
     }
-    await clickText(p, "指導者に送信する"); await sleep(1200);
+    await clickText(p, "体調 良い"); await clickText(p, "送信する"); await sleep(1200);
     await clickText(p, "ホーム", "nav button"); await sleep(500);
     t = await text(p);
     ok(t.includes("今日の日報は送信済み") && t.includes("日報 4日連続") && !t.includes("今日の日報を送る"), "送ると「送信済み」に変わり、連続記録が伸びる");
@@ -959,8 +967,9 @@ try {
     await clickText(p, "日報", "nav button"); await sleep(500);
     const vals = async () => p.$$eval('input[type="range"]', (rs) => rs.map((r) => r.value));
     const v = await vals();
+    const named = async (tid) => p.$eval(`input[data-testid="${tid}"]`, (r) => r.value);
     const note = await p.evaluate(() => document.querySelector('[data-testid="report-prefill-note"]')?.innerText || "");
-    ok(v[0] === "5" && v.includes("6") && v.includes("8"), "スライダーは前回の日報の値（痛み5・疲労度6・睡眠8）から始まる " + v.join(","));
+    ok((await named("vas")) === "5" && (await named("fatigue")) === "6" && (await named("sleep-quality")) === "8", "スライダーは前回の日報の値（痛み5・疲労度6・睡眠8）から始まる " + v.join(","));
     ok(note.includes(`前回（${Number(ld(-1).slice(5, 7))}/${Number(ld(-1).slice(8, 10))}）の値から始めています`), "前回の値から始めていることが書いてある");
     ok(p.errs.length === 0, "例外なし " + p.errs.join("|"));
     await p.close();
@@ -1160,21 +1169,21 @@ try {
     const st5 = makeState({ phase: 5 });
     const p5 = await newPage(st5);
     await coachLogin(p5);
-    ok(!(await text(p5)).includes("復帰者リストへ移す"), "最後の PHASE より前の選手には「復帰者リストへ移す」が出ない");
+    ok(!(await text(p5)).includes("怪我をしていない人へ移す"), "最後の PHASE より前の選手には「怪我をしていない人へ移す」が出ない");
     await p5.close();
     const st = makeState({ phase: 10 });
     const p = await newPage(st);
     await coachLogin(p);
-    ok((await text(p)).includes("復帰者リスト (0)"), "移す前は復帰者リストが0名");
-    await clickText(p, "復帰者リストへ移す"); await sleep(400);
+    ok((await text(p)).includes("怪我をしていない人 (0)"), "移す前は「怪我をしていない人」が0名");
+    await clickText(p, "怪我をしていない人へ移す"); await sleep(400);
     await clickText(p, "移す", "div[role=dialog] button, .fixed button"); await sleep(800);
     ok(typeof st.movedAt === "string", "移した日時が保存される");
     let t = await text(p);
-    ok(t.includes("復帰者リスト (1)") && t.includes("現役選手 (0)") && t.includes("現役選手に戻す"), "復帰者リストに移り、戻すボタンが出る");
-    await clickText(p, "現役選手に戻す"); await sleep(400);
+    ok(t.includes("怪我をしていない人 (1)") && t.includes("怪我人 (0)") && t.includes("怪我人に戻す"), "「怪我をしていない人」に移り、戻すボタンが出る");
+    await clickText(p, "怪我人に戻す"); await sleep(400);
     await clickText(p, "戻す", "div[role=dialog] button, .fixed button"); await sleep(800);
     t = await text(p);
-    ok(st.movedAt === null && t.includes("現役選手 (1)") && t.includes("復帰者リストへ移す"), "現役選手に戻せる");
+    ok(st.movedAt === null && t.includes("怪我人 (1)") && t.includes("怪我をしていない人へ移す"), "怪我人に戻せる");
     ok(await noOverflow(p) && p.errs.length === 0, "横にはみ出さない・例外なし " + p.errs.join("|"));
   });
 
@@ -1424,6 +1433,116 @@ try {
     const t = await text(c);
     ok(t.includes("面談履歴（3件）"), "面談履歴に追加した面談が並ぶ");
     ok(await noOverflow(c) && c.errs.length === 0, "横にはみ出さない・例外なし " + c.errs.join("|"));
+  });
+  await step("怪我をしていない選手の毎日の記録（v15.40）", async () => {
+    const ldt = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    const ld = (off) => ldt(new Date(Date.now() + off * 86400000));
+    // 選手：プロトコルなし（怪我なし）
+    const st = makeState({ injuryDaysAgo: 3 });
+    st.protocolId = null;
+    const p = await newPage(st);
+    await playerLogin(p);
+    const navs = await p.$$eval("nav button", (bs) => bs.map((b) => b.innerText.trim()));
+    let t = await text(p);
+    ok(!navs.some((x) => x.includes("メニュー")) && !t.includes("PHASE") && !t.includes("復帰ロードマップ") && !t.includes("今日のメニュー"), "怪我なしの選手にはメニュー・PHASE・ロードマップを出さない " + navs.join(","));
+    await clickText(p, "日報", "nav button"); await sleep(500);
+    ok(!!(await p.$('[data-testid="daily-record-form"]')) && !(await p.$('input[data-testid="vas"]')), "毎日の記録が1つのカードに出る（患部の痛みは出さない）");
+    await clickText(p, "送信する"); await sleep(300);
+    ok((await text(p)).includes("体調の「良い」か「悪い」を選んでください"), "体調を選ばずに送ると案内が出る");
+    await clickText(p, "体調 悪い");
+    await clickText(p, "あり"); await sleep(200);
+    await p.click('[data-testid="body-map"] [data-site="thigh_front_r"]'); await sleep(200);
+    await clickText(p, "つかれた");
+    await clickText(p, "送信する"); await sleep(1200);
+    const sent = st.posts.find((x) => x.p === "/rest/v1/reports")?.b;
+    ok(sent && sent.condition === "bad" && sent.sleep_hours === 7 && sent.practice_minutes === 90 && sent.session_rpe === 5 && sent.entered_by === "self" && sent.stamp === "tired" && sent.vas === 3 && sent.fear_level === null,
+      "体調・睡眠時間・練習時間・きつさ・スタンプを送り、痛みは部位の強さの最大 " + JSON.stringify(sent));
+    ok((st.painSites || []).some((x) => x.site === "thigh_front_r" && x.intensity === 3 && x.report_id), "痛みの部位と強さを日報に結びつけて保存する");
+    ok((await text(p)).includes("送信しました"), "送ると「送信しました」と出る");
+    await clickText(p, "SOS"); await sleep(300);
+    await clickText(p, "送る", "div[role=dialog] button, .fixed button"); await sleep(800);
+    ok(st.patches.some((x) => x.p === "/rest/v1/players" && x.b && x.b.sos === true), "SOS は押したときに知らせる（確認のあと）");
+    if (process.env.SHOT_DIR) await p.screenshot({ path: process.env.SHOT_DIR + "/daily-record.png", fullPage: true });
+    ok(await noOverflow(p) && p.errs.length === 0, "横にはみ出さない・例外なし " + p.errs.join("|"));
+    await p.close();
+
+    // 指導者：怪我人と、怪我をしていない人（復帰者を含む）
+    const st2 = makeState({ injuryDaysAgo: 20, phase: 3 });
+    const base = st2.player();
+    const healthy = (id, name, extra = {}) => ({ ...base, id, name, protocol_id: null, current_phase: 1, injury_date: null, booked_slot_id: null, messages: [], report_comments: [], reports: [], ...extra });
+    st2.extraPlayers = [
+      healthy("p-2", "佐藤 花子", { reports: [{ id: 21, player_id: "p-2", date: ld(0), vas: 6, mental: 3, fatigue: 3, sleep_quality: 7, sleep_hours: 5.5, practice_minutes: 120, session_rpe: 6, condition: "bad", created_at: iso(new Date()), report_pain_sites: [{ site: "knee_l", intensity: 6 }] }] }),
+      healthy("p-3", "鈴木 一郎", { protocol_id: st2.protocolId, current_phase: 10, completed_at: iso(new Date(Date.now() - 5 * 86400000)) }),
+      healthy("p-4", "高橋 次郎", { reports: [{ id: 41, player_id: "p-4", date: ld(0), vas: 0, mental: 4, fatigue: 2, sleep_quality: 8, sleep_hours: 8, practice_minutes: 60, session_rpe: 3, condition: "good", created_at: iso(new Date()) }] }),
+    ];
+    st2.alerts = [{ id: 1, report_id: 21, player_id: "p-2", rule: "pain_min", fact: "痛み 6", report_date: ld(0), created_at: iso(new Date()) }];
+    const c = await newPage(st2);
+    await coachLogin(c); await sleep(500);
+    t = await text(c);
+    ok(t.includes("怪我人 (1)") && t.includes("怪我をしていない人 (3)"), "一覧は「怪我人」と「怪我をしていない人」の2つ");
+    await c.click('[data-testid="list-healthy"]'); await sleep(400);
+    const rowNames = () => c.$$eval('[data-testid="healthy-row"] p.text-sm', (ns) => ns.map((n) => n.innerText));
+    ok((await rowNames()).join() === "佐藤 花子,鈴木 一郎,高橋 次郎", "基準に当たった選手 → 見守り中 → 未入力 → それ以外の順 " + (await rowNames()).join());
+    t = await text(c);
+    ok(t.includes("痛み 6") && t.includes("復帰後5日") && t.includes("未入力") && t.includes("体調 悪い・睡眠 5.5時間・練習 120分"), "該当した事実・復帰後の日数・未入力・今日の記録が一目で分かる");
+    ok(!!(await c.$('[data-testid="team-week-summary"]')) && t.includes("今週のまとめ") && t.includes("このアプリは診断を行いません"), "週のまとめと免責文が出る");
+    await clickText(c, "基準該当だけ"); await sleep(200);
+    ok((await c.$$('[data-testid="healthy-row"]')).length === 1, "基準該当だけに絞れる");
+    await clickText(c, "復帰者だけ"); await sleep(200);
+    ok((await rowNames()).join() === "鈴木 一郎", "復帰者だけに絞れる");
+    await clickText(c, "未入力だけ"); await sleep(200);
+    ok((await rowNames()).join() === "鈴木 一郎", "未入力だけに絞れる");
+    await clickText(c, "すべて"); await sleep(200);
+    await clickText(c, "佐藤 花子"); await sleep(500);
+    const tabs = await c.$$eval("div.sticky button", (bs) => bs.map((b) => b.innerText.trim()));
+    ok(!tabs.some((x) => x.startsWith("GATE") || x.startsWith("メニュー")), "怪我なしの選手の詳細には GATE・メニューを出さない " + tabs.join(","));
+    t = await text(c);
+    ok(t.includes("毎日のコンディション") && t.includes("該当する基準") && !!(await c.$('[data-testid="pain-sites"]')), "詳細に今日の記録・該当する基準・痛みの部位が出る");
+    ok(!!(await c.$('[data-testid="chart-load"]')) && !!(await c.$('[data-testid="chart-sleep"]')), "睡眠時間と負荷（きつさ×練習時間）のグラフ");
+    await c.click('[data-testid="proxy-open"]'); await sleep(300);
+    await c.click('[data-testid="daily-record-form"] [data-testid="condition-buttons"] button'); await sleep(100);
+    await c.click('[data-testid="daily-submit"]'); await sleep(1000);
+    const proxy = st2.posts.filter((x) => x.p === "/rest/v1/reports").pop()?.b;
+    ok(proxy && proxy.player_id === "p-2" && proxy.entered_by === "staff" && proxy.entered_by_role === "coach", "指導者が代わりに記録すると、入力した人が残る " + JSON.stringify(proxy && { by: proxy.entered_by, role: proxy.entered_by_role }));
+    // 怪我の登録
+    for (const e of await c.$$("div.sticky button")) if ((await e.evaluate((n) => n.innerText.trim())) === "記録") { await e.click(); break; }
+    await sleep(400);
+    await clickText(c, "怪我を登録する"); await sleep(200);
+    await c.select('select[aria-label="プロトコル"]', st2.protocolId);
+    await c.click('[data-testid="injury-start"] button.bg-blue-600'); await sleep(300);
+    await clickText(c, "登録する", "div[role=dialog] button, .fixed button"); await sleep(1000);
+    ok(st2.injuryStart && st2.injuryStart.p_player_id === "p-2" && st2.injuryStart.p_protocol_id === st2.protocolId && st2.injuryStart.p_injury_date === ld(0), "怪我を登録すると、プロトコルの PHASE 1 から始める " + JSON.stringify(st2.injuryStart));
+    if (process.env.SHOT_DIR) await c.screenshot({ path: process.env.SHOT_DIR + "/coach-healthy.png", fullPage: true });
+    ok(await noOverflow(c) && c.errs.length === 0, "横にはみ出さない・例外なし " + c.errs.join("|"));
+    await c.close();
+
+    // 指導者：コンディションの設定
+    const st3 = makeState({ injuryDaysAgo: 3 });
+    const s3 = await newPage(st3);
+    await coachLogin(s3);
+    await clickText(s3, "その他", "nav button"); await sleep(500);
+    await clickText(s3, "コンディションの設定"); await sleep(300);
+    await s3.click('input[aria-label="見守りの日数"]', { clickCount: 3 }); await s3.type('input[aria-label="見守りの日数"]', "14");
+    await clickText(s3, "保存する", '[data-testid="condition-settings"] button'); await sleep(800);
+    ok(st3.condSettings && st3.condSettings.org_id === "default" && st3.condSettings.monitoring_days === 14 && st3.condSettings.criteria.pain_min.value === 5, "項目・基準・見守りの日数を組織ごとに保存する " + JSON.stringify(st3.condSettings?.monitoring_days));
+    ok(s3.errs.length === 0, "例外なし " + s3.errs.join("|"));
+    await s3.close();
+
+    // 選手の登録：怪我なしでも登録できる
+    const st4 = makeState();
+    const r4 = await newPage(st4);
+    await orgLogin(r4);
+    await clickText(r4, "はじめて使う方はこちら"); await sleep(400);
+    await r4.type('input[placeholder="例：鈴木 颯太"]', "新井 一");
+    await r4.select("select", "none"); await sleep(200);
+    ok(!(await text(r4)).includes("受傷日"), "怪我なしを選ぶと受傷日は出さない");
+    const pins = await r4.$$('input[maxlength="4"]');
+    await pins[0].type("2222"); await pins[1].type("2222");
+    await clickText(r4, "登録する"); await sleep(1200);
+    const reg = st4.posts.find((x) => x.p === "/rest/v1/players")?.b;
+    ok(reg && reg.protocol_id === null && reg.injury_date === null && !st4.posts.some((x) => x.p === "/rest/v1/phase_history"), "怪我なしで登録すると、プロトコルなし・PHASE の履歴なし");
+    ok(r4.errs.length === 0, "例外なし " + r4.errs.join("|"));
+    await r4.close();
   });
 } finally {
   try { await browser?.close(); } catch {}
