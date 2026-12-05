@@ -247,6 +247,15 @@ normalizePlayer / normalizeSlot
 
 ---
 
+## 毎日のコンディション（v15.40・v47。作者の依頼 2026-12-05）
+
+- 怪我をしていない選手も毎日記録する（`DailyRecordForm`・`src/lib/condition.js`）。怪我人には、これまでの項目（患部の痛み・恐怖心など）も同じカードに出す。
+- 選手の状態は画面で計算する（`conditionStatusOf`）：怪我人＝プロトコルがあり、復帰の記録も移動もまだ／見守り中＝復帰から `monitoring_days`（初期 28 日）以内／それ以外は通常。自動で戻すための定期実行はない。
+- 指導者の一覧は「怪我人」と「怪我をしていない人（復帰者を含む）」の2つ（作者の指示）。復帰者リストのタブはなくした。
+- 基準に当たった日報は `condition_alerts` に残し、**指導者にだけ**通知する（作者の判断 2026-12-05。選手には出さない。「怪我として登録しますか」も出さない）。基準と見守りの日数は仮の値で、指導者の「その他」→「コンディションの設定」で組織ごとに変える。基準を出す所には `DISCLAIMER_MAIN` を添える。
+- 怪我の登録は指導者の「記録」タブ（`injury_start()`）。代わりに記録できるのは指導者だけ（`entered_by='staff'`）。
+- 体重・月経は、組織の中の役割の仕切り（サーバー側）ができるまで入れない。体の図の部位は仮。
+
 ## Supabase マイグレーションの作法
 
 `supabase_migration_v*.sql` を Supabase の SQL Editor に貼って実行する運用。
@@ -279,7 +288,8 @@ GitHub Actions の **「本番DBに反映」**（`.github/workflows/db-apply.yml
 | v18_renew | **適用済み（2026-09-27）** | `org_renew()`：アプリを開くたびにログイン期限（30日）を延長 |
 | v21_coach_password | **適用済み（2026-09-28）** | 指導者パスワードを管理者が設定、照合はサーバー側（`coach_check`）。ハッシュはアプリから読めない |
 | v20_org_template | **適用済み（2026-09-28）** | 新しい組織に `default` のプロトコル・種目・段階・Phase別メニューを自動コピー。`phase_menus` の Phase 上限を 5→20 |
-| v45_phase_advance_notice | **適用済み（2026-11-01）** | 選手が次の PHASE に進んだら（`phase_advances` に行が入ったら）指導者へ「選手が次の PHASE に進みました」を送るトリガー。トリガーの追加だけ。戻し方はファイルの冒頭 |
+| v45_phase_advance_notice | **未適用（2026-12-05 に確認。作者の判断で当面は適用しない）** | 選手が次の PHASE に進んだら（`phase_advances` に行が入ったら）指導者へ「選手が次の PHASE に進みました」を送るトリガー。トリガーの追加だけ。戻し方はファイルの冒頭 |
+| v47_condition | **適用（2026-12-05）** | `injuries`（怪我ごとの記録。`players` の受傷関係の列はトリガーでいまの怪我に写す）・`players.current_injury_id`・各記録表の `injury_id`・日報の列（体調・睡眠時間・練習時間・きつさ・スタンプ・入力した人）・`report_pain_sites`・`org_condition_settings`・`condition_alerts`（基準に当たった日報。指導者へ通知）・`injury_start()`。追加だけ。戻し方はファイルの冒頭 |
 | v42_auto_publish_slots | **適用済み（2026-10-31）** | 2人以上そろった日時を自動で公開するトリガー（`sync_slot`）と、過ぎた空き枠・空き時間の削除（`purge_past_schedule`、毎時）。戻し方はファイルの冒頭 |
 | v43_remaining_days | **適用済み（2026-10-31）** | `same_injury_remaining_days()`（同じ受傷の選手の、いまの PHASE から最後の PHASE までの日数）。関数の追加だけ。戻し方はファイルの冒頭 |
 | v41_return_days_final_phase | **適用済み（2026-10-31）** | `player_return_days`（受傷から最後の PHASE に入った日までの日数）・`same_injury_return_days()`。集計の2ビューもこの数え方に。戻し方はファイルの冒頭 |
@@ -382,10 +392,10 @@ grep -c "ConsultationRequestCard" src/App.jsx   # 2（定義＋使用）なら�
 公開の確認は、本番の JS に番号が入っているかで行う（`curl` で `/assets/index-*.js` を取り、`v15.14` を探す）。
 
 ```js
-const APP_BUILD = "v15.35";
+const APP_BUILD = "v15.40";
 ```
 
-本番に出ているのは `v15.35`（2026-10-31 公開）。
+本番に出ているのは `v15.40`（2026-12-05 公開）。
 
 過去に「全く改善されてない」が3回続き、原因が
 **App.jsx をリポジトリ直下に置いていて `src/` に入っていなかった**ことだった。

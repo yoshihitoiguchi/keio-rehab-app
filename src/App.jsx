@@ -57,6 +57,14 @@ import {
   Save,
   CheckCheck,
   ThumbsUp,
+  ThumbsDown,
+  Moon,
+  Clock,
+  Minus,
+  Plus,
+  Zap,
+  SlidersHorizontal,
+  HeartPulse,
 } from "lucide-react";
 import {
   SUPABASE_URL,
@@ -70,6 +78,27 @@ import {
 } from "./lib/auth.js";
 import { pushState, enablePush, disablePush, refreshPush } from "./lib/push.js";
 import { parseAvailabilityText, slotLabel } from "./lib/availabilityText.js";
+import {
+  CONDITION_ITEMS,
+  normalizeConditionSettings,
+  criteriaTexts,
+  isInjured,
+  returnedAtOf,
+  conditionStatusOf,
+  BODY_SITES,
+  siteLabel,
+  painMaxOf,
+  sessionLoadOf,
+  STAMPS,
+  stampLabel,
+  activeAlertsOf,
+  healthyRank,
+  teamWeekSummary,
+} from "./lib/condition.js";
+
+// 組織ごとのコンディションの設定（記録する項目・基準・見守りの日数）。v15.40〜
+const ConditionSettingsContext = React.createContext(normalizeConditionSettings(null));
+const useConditionSettings = () => React.useContext(ConditionSettingsContext);
 
 // ============================================================
 // Supabase 接続設定とログイン状態は src/lib/auth.js にまとめてある。
@@ -278,7 +307,7 @@ function errText(err) {
 
 // 画面右上に表示するビルド識別子。
 // デプロイが反映されているかを一目で確認するためのもの。
-const APP_BUILD = "v15.39";
+const APP_BUILD = "v15.40";
 
 // ==================================================================
 // ログイン状態をこの端末に保存する（ホーム画面アプリ用）
@@ -644,6 +673,8 @@ function normalizePlayer(row) {
     name: row.name,
     protocolId: row.protocol_id,
     currentPhase: row.current_phase,
+    // いま追っている怪我（v47。列がない DB では null）
+    currentInjuryId: row.current_injury_id ?? null,
     checklist: row.checklist || [],
     sos: row.sos,
     bookedSlotId: row.booked_slot_id,
@@ -683,6 +714,15 @@ function normalizePlayer(row) {
         selfCompensation: r.self_compensation ?? null,
         selfSevereSymptom: r.self_severe_symptom ?? null,
         observedBy: r.observed_by ?? null,
+        // v47：全員向けの毎日の記録
+        condition: r.condition ?? null,
+        sleepHours: r.sleep_hours === null || r.sleep_hours === undefined ? null : Number(r.sleep_hours),
+        practiceMinutes: r.practice_minutes ?? null,
+        sessionRpe: r.session_rpe ?? null,
+        stamp: r.stamp ?? null,
+        enteredBy: r.entered_by ?? null,
+        enteredByRole: r.entered_by_role ?? null,
+        painSites: Object.fromEntries((r.report_pain_sites || []).map((x) => [x.site, x.intensity])),
       })),
     messages: (row.messages || [])
       .slice()
@@ -731,7 +771,7 @@ const VAS_ANCHORS = [
 ];
 const MENTAL_FACES = ["😞", "😕", "😐", "🙂", "😄"];
 const PLAYER_FIELDS =
-  "*,reports(*),messages(*),treatments(*),phase_history(*),player_exercise_progress(*),consultation_requests(*),report_comments(*)";
+  "*,reports(*,report_pain_sites(site,intensity)),messages(*),treatments(*),phase_history(*),player_exercise_progress(*),consultation_requests(*),report_comments(*)";
 const PLAYER_EMBED_ORDER =
   "&reports.order=created_at.asc&messages.order=created_at.asc&treatments.order=created_at.asc&phase_history.order=entered_at.asc";
 
@@ -1260,6 +1300,17 @@ function RehabApp() {
   const [coachLoading, setCoachLoading] = useState(false);
 
   const [myPlayer, setMyPlayer] = useState(null);
+  // コンディションの設定（v47。表がない DB・読めないときは控えの値）
+  const [conditionRow, setConditionRow] = useState(null);
+  const conditionSettings = useMemo(() => normalizeConditionSettings(conditionRow), [conditionRow]);
+  const loadConditionSettings = async (orgId) => {
+    try {
+      const rows = await sbSelect("org_condition_settings", `?org_id=eq.${encodeURIComponent(orgId)}&select=*`);
+      setConditionRow(rows?.[0] || null);
+    } catch {
+      setConditionRow(null);
+    }
+  };
 
   const loadPublicData = async (orgId) => {
     setLoading(true);
@@ -1290,6 +1341,7 @@ function RehabApp() {
       setSlots(liveSlots(slotRows));
       setPlayerDirectory(dirRows);
       setPhaseMenus(menuRows.map(normalizeMenu));
+      loadConditionSettings(orgId);
     } catch (err) {
       setLoadError(errText(err));
     } finally {
@@ -1337,7 +1389,14 @@ function RehabApp() {
         "players",
         `?org_id=eq.${encodeURIComponent(org.id)}&select=${PLAYER_FIELDS}${PLAYER_EMBED_ORDER}&order=name.asc`
       );
-      setCoachPlayers(rows.map(normalizePlayer));
+      let alertRows = [];
+      try {
+        const since = new Date(Date.now() - 21 * 86400000).toISOString();
+        alertRows = await sbSelect("condition_alerts", `?created_at=gte.${encodeURIComponent(since)}&select=*&order=created_at.asc`);
+      } catch {
+        alertRows = []; // 表がない DB では基準の印を出さない
+      }
+      setCoachPlayers(rows.map((r) => ({ ...normalizePlayer(r), alerts: alertRows.filter((a) => a.player_id === r.id) })));
       if (silent) {
         const slotRows = await sbSelect("slots", `?org_id=eq.${encodeURIComponent(org.id)}&select=*&order=datetime.asc`);
         setSlots(liveSlots(slotRows));
@@ -1418,6 +1477,7 @@ function RehabApp() {
   }
 
   return (
+    <ConditionSettingsContext.Provider value={{ ...conditionSettings, reload: () => loadConditionSettings(org.id), setRow: setConditionRow }}>
     <div className="min-h-screen bg-slate-100 flex flex-col print:bg-white print:block">
       <header className="bg-slate-900 text-white sticky top-0 z-20 shadow-md print:hidden safe-top safe-x">
         <div className="max-w-6xl mx-auto flex items-center justify-between gap-2 px-3 sm:px-4 pb-3">
@@ -1522,6 +1582,7 @@ function RehabApp() {
         )}
       </main>
     </div>
+    </ConditionSettingsContext.Provider>
   );
 }
 
@@ -3303,6 +3364,7 @@ function CoachDashboard({
         <div className="max-w-md mx-auto space-y-5">
           <NotifyToggle orgId={orgId} role="coach" />
           <MeetingUrlSetting orgId={orgId} />
+          <ConditionSettingsCard orgId={orgId} />
           <ExportCard players={coachPlayers} protocols={masterProtocols} loading={coachLoading} />
           <CoachSettings orgId={orgId} />
           {/* 免責文は「その他」の一番下に、常に同じ文面で出す */}
@@ -3331,6 +3393,114 @@ function CoachDashboard({
 }
 
 // ---------- 設定：指導者パスワードの変更 ----------
+// v15.40：コンディションの設定（組織ごと）。記録する項目・基準の値・復帰後の見守りの日数
+//   基準の値は作者・指導者が決めるまでの仮の値。ここで組織ごとに変えられる
+function ConditionSettingsCard({ orgId }) {
+  const ctx = useConditionSettings();
+  const [open, setOpen] = useState(false);
+  const [items, setItems] = useState(ctx.items);
+  const [criteria, setCriteria] = useState(ctx.criteria);
+  const [days, setDays] = useState(ctx.monitoringDays);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  useEffect(() => {
+    if (!open) {
+      setItems(ctx.items);
+      setCriteria(ctx.criteria);
+      setDays(ctx.monitoringDays);
+    }
+  }, [ctx, open]);
+  const setC = (key, patch) => setCriteria((prev) => ({ ...prev, [key]: { ...prev[key], ...patch } }));
+  const num = (v, min, max) => Math.min(max, Math.max(min, Number(v) || min));
+  const save = async () => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const rows = await sbUpsert(
+        "org_condition_settings",
+        { org_id: orgId, items, criteria, monitoring_days: num(days, 1, 365), updated_at: new Date().toISOString() },
+        "org_id"
+      );
+      if (rows?.[0]) ctx.setRow?.(rows[0]);
+      setMsg("保存しました");
+    } catch (err) {
+      setMsg(errText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const numInput = (value, onChange, label, step = 1) => (
+    <input
+      type="number"
+      inputMode="decimal"
+      step={step}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      aria-label={label}
+      className="w-16 border border-slate-300 rounded-md px-2 py-1 text-sm text-center"
+    />
+  );
+  const crit = [
+    ["pain_min", <>痛みが {numInput(criteria.pain_min.value, (v) => setC("pain_min", { value: num(v, 1, 10) }), "痛みの値")} 以上</>],
+    ["pain_days", <>痛み {numInput(criteria.pain_days.min, (v) => setC("pain_days", { min: num(v, 1, 10) }), "痛みの下限")} 以上が {numInput(criteria.pain_days.days, (v) => setC("pain_days", { days: num(v, 2, 14) }), "痛みの日数")} 日続く</>],
+    ["sleep_short", <>睡眠 {numInput(criteria.sleep_short.hours, (v) => setC("sleep_short", { hours: num(v, 1, 12) }), "睡眠時間", 0.5)} 時間未満が {numInput(criteria.sleep_short.days, (v) => setC("sleep_short", { days: num(v, 1, 14) }), "睡眠の日数")} 日続く</>],
+    ["condition_bad", <>体調「悪い」</>],
+    ["sos", <>SOS</>],
+  ];
+  return (
+    <div className="bg-white rounded-xl border border-slate-200 p-5" data-testid="condition-settings">
+      <button onClick={() => setOpen((v) => !v)} className="w-full flex items-center justify-between text-sm font-bold text-slate-700">
+        <span className="flex items-center gap-1.5">
+          <SlidersHorizontal size={16} className="text-blue-600" /> コンディションの設定
+        </span>
+        {open ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+      </button>
+      {open && (
+        <div className="mt-4 space-y-4">
+          <div>
+            <p className="text-xs font-bold text-slate-600 mb-1">記録する項目</p>
+            {CONDITION_ITEMS.map((it) => (
+              <label key={it.key} className="flex items-center gap-3 text-sm text-slate-700 py-1.5">
+                <input
+                  type="checkbox"
+                  checked={!!items[it.key]}
+                  onChange={(e) => setItems((prev) => ({ ...prev, [it.key]: e.target.checked }))}
+                  className="w-5 h-5 accent-blue-600"
+                />
+                {it.label}
+              </label>
+            ))}
+          </div>
+          <div>
+            <p className="text-xs font-bold text-slate-600 mb-1">指導者に知らせる基準</p>
+            {crit.map(([key, body]) => (
+              <label key={key} className="flex items-center gap-3 text-sm text-slate-700 py-1.5 flex-wrap">
+                <input
+                  type="checkbox"
+                  checked={!!criteria[key]?.on}
+                  onChange={(e) => setC(key, { on: e.target.checked })}
+                  className="w-5 h-5 accent-blue-600"
+                />
+                <span className="flex items-center gap-1 flex-wrap">{body}</span>
+              </label>
+            ))}
+          </div>
+          <div className="flex items-center gap-2 text-sm text-slate-700">
+            <span>復帰後の見守り</span>
+            {numInput(days, setDays, "見守りの日数")}
+            <span>日</span>
+          </div>
+          <p className="text-[10px] text-slate-400">{DISCLAIMER_MAIN}</p>
+          {msg && <p className="text-xs text-slate-500">{msg}</p>}
+          <button onClick={save} disabled={busy} className="w-full py-2.5 rounded-lg bg-blue-600 text-white text-sm font-bold disabled:bg-slate-300">
+            {busy ? "保存中..." : "保存する"}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function CoachSettings({ orgId }) {
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
@@ -4631,16 +4801,124 @@ function sortPlayersBy(players, key) {
   return [...players].sort(cmp);
 }
 
+// v15.40：「怪我をしていない人」の一覧の1行。基準に当たった事実・見守り中・未入力・今日の記録を並べるだけ
+function HealthyPlayerRow({ player: p, info, selected, onSelect }) {
+  const r = latestReport(p);
+  const todays = r && r.date === todayStr() ? r : null;
+  const unread = p.messages.filter((m) => m.sender === "player" && !m.isRead).length;
+  const hasAlert = info.alerts.length > 0;
+  return (
+    <button
+      onClick={onSelect}
+      className={`w-full text-left px-4 py-3 hover:bg-slate-50 ${hasAlert ? "bg-red-50" : selected ? "bg-blue-50" : ""}`}
+      data-testid="healthy-row"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <p className={`text-sm font-semibold ${hasAlert ? "text-red-700" : "text-slate-800"}`}>{p.name}</p>
+        <div className="flex flex-wrap items-center justify-end gap-1 shrink-0">
+          {info.status.kind === "monitoring" && (
+            <span className="bg-amber-100 text-amber-800 text-[10px] font-bold px-2 py-0.5 rounded-full">
+              復帰後{info.status.days}日
+            </span>
+          )}
+          {unread > 0 && (
+            <span className="flex items-center gap-0.5 bg-blue-600 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full">
+              <MessageCircle size={10} /> {unread}
+            </span>
+          )}
+          {!info.reported && (
+            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full border border-slate-300 text-slate-500">未入力</span>
+          )}
+        </div>
+      </div>
+      {hasAlert && (
+        <div className="flex flex-wrap gap-1 mt-1" data-testid="alert-facts">
+          {info.alerts.map((a) => (
+            <span key={a.rule} className="bg-red-600 text-white text-[10px] font-bold px-2 py-0.5 rounded-full">
+              {a.fact}
+            </span>
+          ))}
+        </div>
+      )}
+      {todays && (
+        <p className="text-[11px] text-slate-500 mt-1">
+          {[
+            todays.condition ? `体調 ${todays.condition === "good" ? "良い" : "悪い"}` : null,
+            todays.sleepHours !== null && todays.sleepHours !== undefined ? `睡眠 ${todays.sleepHours}時間` : null,
+            todays.practiceMinutes !== null && todays.practiceMinutes !== undefined
+              ? todays.practiceMinutes === 0 ? "練習 休み" : `練習 ${todays.practiceMinutes}分`
+              : null,
+            todays.vas ? `痛み ${todays.vas}` : null,
+          ]
+            .filter(Boolean)
+            .join("・")}
+        </p>
+      )}
+    </button>
+  );
+}
+
+// 週のまとめ（怪我をしていない人の一覧の下）。数字を並べるだけ
+function TeamWeekSummaryCard({ players }) {
+  const settings = useConditionSettings();
+  const alerts = players.flatMap((p) => p.alerts || []);
+  const sum = teamWeekSummary(players, alerts);
+  if (!players.length) return null;
+  const row = (label, a, b) => (
+    <tr className="border-t border-slate-100">
+      <td className="py-1.5 text-slate-500">{label}</td>
+      <td className="py-1.5 text-right font-bold text-slate-700">{a}</td>
+      <td className="py-1.5 text-right text-slate-400">{b}</td>
+    </tr>
+  );
+  const pct = (w) => (w.possible ? `${Math.round((w.days / w.possible) * 100)}%` : "-");
+  return (
+    <div className="px-4 py-3 border-t border-slate-200" data-testid="team-week-summary">
+      <p className="text-xs font-bold text-slate-600 mb-1">今週のまとめ</p>
+      <table className="w-full text-xs">
+        <thead>
+          <tr className="text-[10px] text-slate-400">
+            <th />
+            <th className="text-right font-normal">直近7日</th>
+            <th className="text-right font-normal">その前</th>
+          </tr>
+        </thead>
+        <tbody>
+          {row("入力した人", `${sum.thisWeek.players}名`, `${sum.lastWeek.players}名`)}
+          {row("入力率", pct(sum.thisWeek), pct(sum.lastWeek))}
+          {row("基準に当たった日報", `${sum.thisWeek.alertReports}件`, `${sum.lastWeek.alertReports}件`)}
+          {row("負荷の平均", sum.thisWeek.avgLoad ?? "-", sum.lastWeek.avgLoad ?? "-")}
+        </tbody>
+      </table>
+      <p className="text-[10px] text-slate-400 mt-2">基準：{criteriaTexts(settings.criteria).map((t) => t.text).join("／") || "なし"}</p>
+      <p className="text-[10px] text-slate-400 mt-1">{DISCLAIMER_MAIN}</p>
+    </div>
+  );
+}
+
 function PlayerManagement({ orgId, masterProtocols, coachPlayers, setCoachPlayers, slots, setSlots, phaseMenus }) {
   const [selectedId, setSelectedId] = useState(null);
   const [focus, setFocus] = useState(null); // 「まだ返事していない日報」から開いた日報
   const detailRef = React.useRef(null);
-  const [listView, setListView] = useState("active"); // 'active' | 'graduated'
+  // v15.40：一覧は「怪我人」と「怪我をしていない人（復帰者を含む）」の2つ（作者の指示 2026-12-05）
+  //   怪我人＝プロトコルを進めている選手（復帰の記録も、復帰者リストへの移動もまだ）
+  const [listViewState, setListView] = useState(null); // null（自動） | 'injured' | 'healthy'
   const [error, setError] = useState(null);
+  const conditionSettings = useConditionSettings();
 
-  const activePlayers = coachPlayers.filter((p) => !isGraduatedOut(p));
-  const graduatedPlayers = coachPlayers.filter((p) => isGraduatedOut(p));
-  const visiblePlayers = listView === "active" ? activePlayers : graduatedPlayers;
+  const injuredPlayers = coachPlayers.filter((p) => isInjured(p));
+  const healthyPlayers = coachPlayers.filter((p) => !isInjured(p));
+  // 怪我人がいない組織（コンディション管理だけのチーム）では、最初から「怪我をしていない人」を開く
+  const listView = listViewState || (injuredPlayers.length === 0 && healthyPlayers.length > 0 ? "healthy" : "injured");
+  const visiblePlayers = listView === "injured" ? injuredPlayers : healthyPlayers;
+  const today = todayStr();
+  const healthyInfo = (p) => {
+    const status = conditionStatusOf(p, conditionSettings.monitoringDays);
+    const alerts = activeAlertsOf(p, p.alerts, conditionSettings.criteria, today);
+    const reported = reportedToday(p);
+    return { status, alerts, reported };
+  };
+  const [healthyFilter, setHealthyFilter] = useState("all"); // all | returned | noReport | alert
 
   useEffect(() => {
     if ((!selectedId || !visiblePlayers.some((p) => p.id === selectedId)) && visiblePlayers.length > 0) {
@@ -4656,8 +4934,20 @@ function PlayerManagement({ orgId, masterProtocols, coachPlayers, setCoachPlayer
     writeDraft("resprint.playerSort", k);
   };
   const q = query.trim().toLowerCase();
-  const filteredPlayers = q ? visiblePlayers.filter((p) => (p.name || "").toLowerCase().includes(q)) : visiblePlayers;
-  const sortedPlayers = sortPlayersBy(filteredPlayers, sortKey);
+  const healthyFilters = {
+    all: () => true,
+    returned: (p) => Boolean(returnedAtOf(p)),
+    noReport: (p) => !reportedToday(p),
+    alert: (p) => healthyInfo(p).alerts.length > 0,
+  };
+  const filteredPlayers = visiblePlayers
+    .filter((p) => !q || (p.name || "").toLowerCase().includes(q))
+    .filter((p) => listView !== "healthy" || (healthyFilters[healthyFilter] || healthyFilters.all)(p));
+  const byName = (a, b) => (a.name || "").localeCompare(b.name || "", "ja");
+  const sortedPlayers =
+    listView === "healthy"
+      ? [...filteredPlayers].sort((a, b) => healthyRank(healthyInfo(a)) - healthyRank(healthyInfo(b)) || byName(a, b))
+      : sortPlayersBy(filteredPlayers, sortKey);
   const selectedPlayer = coachPlayers.find((p) => p.id === selectedId) || null;
   const protocolOf = (p) => masterProtocols.find((mp) => mp.id === p.protocolId);
 
@@ -4765,7 +5055,7 @@ function PlayerManagement({ orgId, masterProtocols, coachPlayers, setCoachPlayer
 
   // 最後の PHASE まで来た選手を、指導者が選んで復帰者リストへ移す（戻すこともできる）
   const moveToReturned = async (target) => {
-    const ok = await askConfirm(`${target.name} を復帰者リストへ移しますか？`, { okLabel: "移す" });
+    const ok = await askConfirm(`${target.name} を「怪我をしていない人」へ移しますか？`, { okLabel: "移す" });
     if (!ok) return;
     const now = new Date().toISOString();
     try {
@@ -4779,7 +5069,7 @@ function PlayerManagement({ orgId, masterProtocols, coachPlayers, setCoachPlayer
   };
 
   const moveBackToActive = async (target) => {
-    const ok = await askConfirm(`${target.name} を現役選手に戻しますか？`, { okLabel: "戻す" });
+    const ok = await askConfirm(`${target.name} を怪我人に戻しますか？`, { okLabel: "戻す" });
     if (!ok) return;
     try {
       await sbUpdate("players", target.id, { moved_to_returned_at: null });
@@ -4895,7 +5185,7 @@ function PlayerManagement({ orgId, masterProtocols, coachPlayers, setCoachPlayer
   };
 
   const openUnreplied = (playerId, reportId) => {
-    setListView("active");
+    setListView("injured");
     setSelectedId(playerId);
     setFocus({ playerId, reportId, at: Date.now() });
   };
@@ -4907,7 +5197,7 @@ function PlayerManagement({ orgId, masterProtocols, coachPlayers, setCoachPlayer
       players={coachPlayers}
       onOpen={(playerId) => {
         const target = coachPlayers.find((x) => x.id === playerId);
-        setListView(target && isGraduatedOut(target) ? "graduated" : "active");
+        setListView(target && !isInjured(target) ? "healthy" : "injured");
         setSelectedId(playerId);
         setFocus(null);
         if (window.matchMedia("(max-width: 1023px)").matches) {
@@ -4920,32 +5210,54 @@ function PlayerManagement({ orgId, masterProtocols, coachPlayers, setCoachPlayer
       <div className="bg-white rounded-xl border border-slate-200 overflow-hidden h-fit print:hidden">
         <div className="flex border-b border-slate-200">
           <button
-            onClick={() => setListView("active")}
+            onClick={() => setListView("injured")}
             className={`flex-1 text-xs font-bold py-2.5 ${
-              listView === "active" ? "text-blue-700 border-b-2 border-blue-600" : "text-slate-400"
+              listView === "injured" ? "text-blue-700 border-b-2 border-blue-600" : "text-slate-400"
             }`}
+            data-testid="list-injured"
           >
-            現役選手 ({activePlayers.length})
+            怪我人 ({injuredPlayers.length})
           </button>
           <button
-            onClick={() => setListView("graduated")}
+            onClick={() => setListView("healthy")}
             className={`flex-1 text-xs font-bold py-2.5 ${
-              listView === "graduated" ? "text-blue-700 border-b-2 border-blue-600" : "text-slate-400"
+              listView === "healthy" ? "text-blue-700 border-b-2 border-blue-600" : "text-slate-400"
             }`}
+            data-testid="list-healthy"
           >
-            復帰者リスト ({graduatedPlayers.length})
+            怪我をしていない人 ({healthyPlayers.length})
           </button>
         </div>
         <div className="px-4 py-3 border-b border-slate-200 bg-slate-50">
           <p className="text-sm font-bold text-slate-700">
-            {listView === "active" ? "現役選手" : "復帰者"} {visiblePlayers.length}名
-            {listView === "active" && visiblePlayers.length > 0 && (
+            {listView === "injured" ? "怪我人" : "復帰者を含む"} {visiblePlayers.length}名
+            {visiblePlayers.length > 0 && (
               <span className="font-normal text-slate-500 ml-2">
                 今日の日報 {visiblePlayers.filter((p) => reportedToday(p)).length}/{visiblePlayers.length}
               </span>
             )}
           </p>
         </div>
+        {listView === "healthy" && visiblePlayers.length > 0 && (
+          <div className="px-4 py-2 border-b border-slate-200 flex flex-wrap gap-1.5" data-testid="healthy-filters">
+            {[
+              ["all", "すべて"],
+              ["returned", "復帰者だけ"],
+              ["noReport", "未入力だけ"],
+              ["alert", "基準該当だけ"],
+            ].map(([k, label]) => (
+              <button
+                key={k}
+                onClick={() => setHealthyFilter(k)}
+                className={`px-3 py-1.5 rounded-full text-xs font-bold border ${
+                  healthyFilter === k ? "border-blue-600 bg-blue-600 text-white" : "border-slate-200 text-slate-500"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
         {visiblePlayers.length > 0 && (
           <div className="px-4 py-2 border-b border-slate-200 flex gap-2">
             <input
@@ -4956,7 +5268,7 @@ function PlayerManagement({ orgId, masterProtocols, coachPlayers, setCoachPlayer
               aria-label="名前で探す"
               className="flex-1 min-w-0 border border-slate-300 rounded-lg px-3 py-1.5 text-sm"
             />
-            <select
+            {listView === "injured" && <select
               value={sortKey}
               onChange={(e) => setSortKey(e.target.value)}
               aria-label="並び順"
@@ -4967,14 +5279,34 @@ function PlayerManagement({ orgId, masterProtocols, coachPlayers, setCoachPlayer
                   {o.label}
                 </option>
               ))}
-            </select>
+            </select>}
           </div>
         )}
         {q && sortedPlayers.length === 0 && (
           <p className="px-4 py-3 text-sm text-slate-400">「{query.trim()}」に当てはまる選手はいません。</p>
         )}
+        {!q && listView === "healthy" && visiblePlayers.length > 0 && sortedPlayers.length === 0 && (
+          <p className="px-4 py-3 text-sm text-slate-400">当てはまる選手はいません。</p>
+        )}
         <ul className="divide-y divide-slate-100 max-h-[70vh] overflow-y-auto">
-          {sortedPlayers.map((p) => {
+          {listView === "healthy" &&
+            sortedPlayers.map((p) => (
+              <li key={p.id}>
+                <HealthyPlayerRow
+                  player={p}
+                  info={healthyInfo(p)}
+                  selected={selectedId === p.id}
+                  onSelect={() => {
+                    setSelectedId(p.id);
+                    setFocus(null);
+                    if (window.matchMedia("(max-width: 1023px)").matches) {
+                      setTimeout(() => detailRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+                    }
+                  }}
+                />
+              </li>
+            ))}
+          {listView === "injured" && sortedPlayers.map((p) => {
             const alert = isAlert(p);
             const r = latestReport(p);
             const unread = p.messages.filter((m) => m.sender === "player" && !m.isRead).length;
@@ -5054,7 +5386,7 @@ function PlayerManagement({ orgId, masterProtocols, coachPlayers, setCoachPlayer
                         <MessageCircle size={10} /> {unread}
                       </span>
                     )}
-                    {listView === "active" && !isCompleted && !reportedToday(p) && (
+                    {!isCompleted && !reportedToday(p) && (
                       <span className="text-[10px] font-bold px-2 py-0.5 rounded-full border border-slate-300 text-slate-500">
                         日報なし
                       </span>
@@ -5074,11 +5406,12 @@ function PlayerManagement({ orgId, masterProtocols, coachPlayers, setCoachPlayer
           })}
           {visiblePlayers.length === 0 && (
             <li className="px-4 py-6 text-sm text-slate-400 text-center">
-              {listView === "active" ? "選手が登録されていません" : "復帰者はまだいません"}
+              {listView === "injured" ? "怪我人はいません" : "選手が登録されていません"}
             </li>
           )}
         </ul>
-        {listView === "active" && <BroadcastBox players={visiblePlayers} setCoachPlayers={setCoachPlayers} />}
+        <BroadcastBox players={visiblePlayers} setCoachPlayers={setCoachPlayers} />
+        {listView === "healthy" && <TeamWeekSummaryCard players={healthyPlayers} />}
       </div>
 
       <div ref={detailRef} className="scroll-mt-20">
@@ -5101,6 +5434,7 @@ function PlayerManagement({ orgId, masterProtocols, coachPlayers, setCoachPlayer
             orgId={orgId}
             player={selectedPlayer}
             protocol={protocolOf(selectedPlayer)}
+            protocols={masterProtocols}
             allPlayers={coachPlayers}
             slots={slots}
             phaseMenus={phaseMenus}
@@ -5127,6 +5461,243 @@ function PlayerManagement({ orgId, masterProtocols, coachPlayers, setCoachPlayer
         )}
       </div>
     </div>
+    </div>
+  );
+}
+
+// ---------- v15.40：毎日のコンディションの記録（グラフ・指導者の表示・怪我の登録） ----------
+// 直近の日ごとの棒グラフ（1日1本。その日の最後の記録を使う）。数字を並べるだけで、良い・悪いは書かない
+function DailyBars({ reports, valueOf, max, label, unit = "", color = "#2563eb", days = 14, testId }) {
+  const byDate = new Map();
+  for (const r of reports || []) if (r.date) byDate.set(r.date, r);
+  const list = [];
+  const end = new Date();
+  for (let i = days - 1; i >= 0; i--) {
+    const d = new Date(end);
+    d.setDate(d.getDate() - i);
+    const key = localDateStr(d);
+    const r = byDate.get(key);
+    const v = r ? valueOf(r) : null;
+    list.push({ key, v: v === null || v === undefined || Number.isNaN(Number(v)) ? null : Number(v) });
+  }
+  const vals = list.filter((x) => x.v !== null);
+  if (!vals.length) return null;
+  const top = Math.max(max || 0, ...vals.map((x) => x.v)) || 1;
+  const w = 320;
+  const h = 70;
+  const bw = w / days;
+  const latest = vals[vals.length - 1];
+  return (
+    <div data-testid={testId}>
+      <p className="text-xs text-slate-500 flex justify-between">
+        <span>{label}</span>
+        <span className="font-bold text-slate-700">
+          {latest.v}
+          {unit}
+        </span>
+      </p>
+      <svg viewBox={`0 0 ${w} ${h + 14}`} className="w-full mt-1" role="img" aria-label={label}>
+        {list.map((x, i) => (
+          <g key={x.key}>
+            {x.v !== null && (
+              <rect x={i * bw + 2} y={h - (x.v / top) * h} width={bw - 4} height={Math.max(1, (x.v / top) * h)} rx="2" fill={color} />
+            )}
+            {(i === 0 || i === days - 1 || i === Math.floor(days / 2)) && (
+              <text x={i * bw + bw / 2} y={h + 12} fontSize="9" textAnchor="middle" fill="#94a3b8">
+                {Number(x.key.slice(5, 7))}/{Number(x.key.slice(8, 10))}
+              </text>
+            )}
+          </g>
+        ))}
+      </svg>
+    </div>
+  );
+}
+
+function ConditionTrends({ reports }) {
+  const has = (k) => (reports || []).some((r) => r[k] !== null && r[k] !== undefined);
+  const anyLoad = (reports || []).some((r) => sessionLoadOf(r) !== null);
+  if (!has("sleepHours") && !anyLoad && !has("condition")) return null;
+  return (
+    <div className="space-y-3" data-testid="condition-trends">
+      {has("sleepHours") && <DailyBars reports={reports} valueOf={(r) => r.sleepHours} max={10} label="睡眠時間" unit="時間" color="#6366f1" testId="chart-sleep" />}
+      {anyLoad && (
+        <DailyBars reports={reports} valueOf={(r) => sessionLoadOf(r)} label="練習の負荷（きつさ×練習時間）" color="#f97316" testId="chart-load" />
+      )}
+      {has("practiceMinutes") && <DailyBars reports={reports} valueOf={(r) => r.practiceMinutes} label="練習時間" unit="分" color="#0ea5e9" />}
+      <DailyBars reports={reports} valueOf={(r) => r.vas} max={10} label="痛み" color="#ef4444" testId="chart-pain" />
+      {has("condition") && (
+        <DailyBars reports={reports} valueOf={(r) => (r.condition === "bad" ? 1 : r.condition === "good" ? 0 : null)} max={1} label="体調「悪い」の日" color="#f59e0b" />
+      )}
+    </div>
+  );
+}
+
+// 指導者：最新の毎日の記録（体調・睡眠・練習・痛みの部位・スタンプ）と、当てはまった基準
+function ConditionLatestCard({ player, setCoachPlayers, protocol, orgId }) {
+  const settings = useConditionSettings();
+  const r = latestReport(player);
+  const alerts = activeAlertsOf(player, player.alerts, settings.criteria, todayStr());
+  const [proxyOpen, setProxyOpen] = useState(false);
+  const status = conditionStatusOf(player, settings.monitoringDays);
+  const tiles = [];
+  if (r) {
+    if (r.condition) tiles.push(["体調", r.condition === "good" ? "良い" : "悪い"]);
+    if (r.sleepHours !== null && r.sleepHours !== undefined) tiles.push(["睡眠時間", `${r.sleepHours}時間`]);
+    if (r.practiceMinutes !== null && r.practiceMinutes !== undefined) tiles.push(["練習時間", r.practiceMinutes === 0 ? "休み" : `${r.practiceMinutes}分`]);
+    if (r.sessionRpe !== null && r.sessionRpe !== undefined) tiles.push(["きつさ", r.sessionRpe]);
+    if (sessionLoadOf(r) !== null) tiles.push(["負荷", sessionLoadOf(r)]);
+    if (r.stamp) tiles.push(["スタンプ", stampLabel(r.stamp)]);
+  }
+  const sites = Object.entries(r?.painSites || {});
+  return (
+    <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-3" data-testid="condition-latest">
+      <div className="flex items-center justify-between gap-2">
+        <h4 className="text-sm font-bold text-slate-700 flex items-center gap-1.5">
+          <HeartPulse size={16} className="text-blue-600" /> 毎日のコンディション
+        </h4>
+        {status.kind === "monitoring" && (
+          <span className="bg-amber-100 text-amber-800 text-[11px] font-bold px-2 py-0.5 rounded-full">復帰後{status.days}日（見守り中）</span>
+        )}
+      </div>
+      {r && (
+        <p className="text-[11px] text-slate-400">
+          {r.date}
+          {r.enteredBy === "staff" ? `・${CHAT_STAFF_ROLE_LABELS[r.enteredByRole] || "指導者"}が代わりに入力` : ""}
+        </p>
+      )}
+      {alerts.length > 0 && (
+        <div className="bg-red-50 border border-red-200 rounded-lg p-3" data-testid="condition-alerts">
+          <p className="text-xs font-bold text-red-700 mb-1">該当する基準</p>
+          <div className="flex flex-wrap gap-1">
+            {alerts.map((a) => (
+              <span key={a.rule} className="bg-red-600 text-white text-[11px] font-bold px-2 py-0.5 rounded-full">
+                {a.fact}
+              </span>
+            ))}
+          </div>
+          <p className="text-[10px] text-red-700/80 mt-2">{DISCLAIMER_MAIN}</p>
+        </div>
+      )}
+      {tiles.length > 0 && (
+        <div className="grid grid-cols-3 gap-2">
+          {tiles.map(([k, v]) => (
+            <div key={k} className="bg-slate-50 rounded-lg p-2 text-center">
+              <p className="text-[10px] text-slate-400">{k}</p>
+              <p className="text-sm font-bold text-slate-700">{v}</p>
+            </div>
+          ))}
+        </div>
+      )}
+      {sites.length > 0 && (
+        <p className="text-xs text-slate-600" data-testid="pain-sites">
+          痛みの部位：{sites.map(([site, n]) => `${siteLabel(site)} ${n}`).join("・")}
+        </p>
+      )}
+      <ConditionTrends reports={player.reports} />
+      {proxyOpen ? (
+        <DailyRecordForm
+          orgId={orgId}
+          player={player}
+          protocol={protocol}
+          mode="staff"
+          onSaved={(rep) =>
+            setCoachPlayers((prev) => prev.map((p) => (p.id === player.id ? { ...p, reports: [...p.reports, rep] } : p)))
+          }
+        />
+      ) : (
+        <button
+          onClick={() => setProxyOpen(true)}
+          className="w-full py-2.5 rounded-lg border border-slate-200 text-sm text-blue-600 font-bold hover:bg-slate-50"
+          data-testid="proxy-open"
+        >
+          代わりに記録する
+        </button>
+      )}
+    </div>
+  );
+}
+
+// 指導者：怪我を登録する（怪我人ではない選手だけ）。登録するとプロトコルの PHASE 1 から始まる
+function InjuryStartCard({ player, protocols, setCoachPlayers }) {
+  const [open, setOpen] = useState(false);
+  const [protocolId, setProtocolId] = useState("");
+  const [injuryDate, setInjuryDate] = useState(todayStr());
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const list = (protocols || []).filter((p) => p && p.id);
+  const submit = async () => {
+    setError(null);
+    if (!protocolId) {
+      setError("プロトコルを選んでください");
+      return;
+    }
+    const name = list.find((p) => p.id === protocolId)?.name || "";
+    const ok = await askConfirm(`${player.name} を怪我人として登録しますか？`, {
+      body: `${name}・受傷日 ${injuryDate}。PHASE 1 から始まります。`,
+      okLabel: "登録する",
+    });
+    if (!ok) return;
+    setBusy(true);
+    try {
+      await sbRpc("injury_start", { p_player_id: player.id, p_protocol_id: protocolId, p_injury_date: injuryDate });
+      const rows = await sbSelect(
+        "players",
+        `?id=eq.${encodeURIComponent(player.id)}&select=${PLAYER_FIELDS}${PLAYER_EMBED_ORDER}`
+      );
+      if (rows[0]) {
+        setCoachPlayers((prev) => prev.map((p) => (p.id === player.id ? { ...normalizePlayer(rows[0]), alerts: p.alerts } : p)));
+      }
+      setOpen(false);
+    } catch (err) {
+      setError(errText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="bg-white rounded-xl border border-slate-200 p-5" data-testid="injury-start">
+      <button onClick={() => setOpen((v) => !v)} className="w-full flex items-center justify-between text-sm font-bold text-slate-700">
+        <span className="flex items-center gap-1.5">
+          <Plus size={16} className="text-blue-600" /> 怪我を登録する
+        </span>
+        {open ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+      </button>
+      {open && (
+        <div className="mt-3 space-y-2">
+          <select
+            value={protocolId}
+            onChange={(e) => setProtocolId(e.target.value)}
+            aria-label="プロトコル"
+            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+          >
+            <option value="">プロトコルを選ぶ</option>
+            {list.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+          <label className="block text-xs text-slate-500">
+            受傷日
+            <input
+              type="date"
+              value={injuryDate}
+              max={todayStr()}
+              onChange={(e) => setInjuryDate(e.target.value)}
+              className="mt-1 w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+            />
+          </label>
+          {error && <p className="text-xs text-red-500">{error}</p>}
+          <button
+            onClick={submit}
+            disabled={busy}
+            className="w-full py-2.5 rounded-lg bg-blue-600 text-white text-sm font-bold disabled:bg-slate-300"
+          >
+            {busy ? "登録中..." : "登録する"}
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -5163,8 +5734,12 @@ function PlayerDetailPanel({
   onMoveBackToActive,
   setCoachPlayers,
   focus = null,
+  protocols = [],
 }) {
   const report = latestReport(player);
+  const hasProtocol = !!(player.protocolId && protocol);
+  const injuredNow = isInjured(player);
+  const detailTabs = DETAIL_TABS.filter((t) => hasProtocol || (t.key !== "gate" && t.key !== "menu"));
   const focusReportId = focus && focus.playerId === player.id ? focus.reportId : null;
   const phaseInfo = protocol?.phases[player.currentPhase - 1];
 
@@ -5232,6 +5807,7 @@ function PlayerDetailPanel({
         <div className="bg-white rounded-xl border border-slate-200 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="min-w-0">
             <h3 className="font-bold text-lg text-slate-800">{player.name}</h3>
+            {hasProtocol ? (
             <p className="text-sm text-slate-400">
               {protocol?.name ?? "未設定"} ・ 現在{" "}
               <span className={`font-bold ${PHASE_TEXT_COLORS[player.currentPhase]}`}>
@@ -5239,6 +5815,9 @@ function PlayerDetailPanel({
               </span>
               ：{phaseInfo?.title}
             </p>
+            ) : (
+              <p className="text-sm text-slate-400">怪我なし</p>
+            )}
             {player.injuryDate && (
               <p className="text-xs text-slate-400 mt-1">
                 受傷日：{player.injuryDate}（受傷から{daysSince(player.injuryDate)}日経過）
@@ -5281,20 +5860,20 @@ function PlayerDetailPanel({
             >
               <Printer size={14} /> レポート出力
             </button>
-            {!isGraduatedOut(player) && protocol && player.currentPhase >= phaseCountOf(protocol) && (
+            {injuredNow && protocol && player.currentPhase >= phaseCountOf(protocol) && (
               <button
                 onClick={onMoveToReturned}
                 className="flex items-center gap-1 text-xs text-green-700 border border-green-300 hover:border-green-400 rounded-full px-3 py-2"
               >
-                <Trophy size={14} /> 復帰者リストへ移す
+                <Trophy size={14} /> 怪我をしていない人へ移す
               </button>
             )}
-            {player.movedToReturnedAt && (
+            {player.movedToReturnedAt && !player.completedAt && (
               <button
                 onClick={onMoveBackToActive}
                 className="flex items-center gap-1 text-xs text-slate-600 border border-slate-200 rounded-full px-3 py-2"
               >
-                <Undo2 size={14} /> 現役選手に戻す
+                <Undo2 size={14} /> 怪我人に戻す
               </button>
             )}
             <button
@@ -5315,7 +5894,7 @@ function PlayerDetailPanel({
 
         {/* 詳細は5つに分けて表示する（1ページに並べると長く、チャットが一番下になってしまうため） */}
         <div className="flex gap-1 bg-slate-200 rounded-full p-1 sticky top-[60px] z-10 overflow-x-auto no-scrollbar">
-          {DETAIL_TABS.map((t) => (
+          {detailTabs.map((t) => (
             <button
               key={t.key}
               onClick={() => setDtab(t.key)}
@@ -5335,7 +5914,7 @@ function PlayerDetailPanel({
 
         {dtab === "report" && (
           <>
-          <MeetingReminder player={player} slots={slots} viewer="staff" />
+          {hasProtocol && <MeetingReminder player={player} slots={slots} viewer="staff" />}
 
           <ConsultationInbox player={player} onClose={onCloseConsultation} />
 
@@ -5415,10 +5994,12 @@ function PlayerDetailPanel({
               </div>
             )}
           </div>
+
+          <ConditionLatestCard player={player} protocol={protocol} orgId={orgId} setCoachPlayers={setCoachPlayers} />
           </>
         )}
 
-        {dtab === "gate" && (
+        {dtab === "gate" && hasProtocol && (
           <>
           <GatePanel
             orgId={orgId}
@@ -5430,7 +6011,7 @@ function PlayerDetailPanel({
           </>
         )}
 
-        {dtab === "menu" && (
+        {dtab === "menu" && hasProtocol && (
           <>
           <AthleteMetricsCard
             player={player}
@@ -5454,7 +6035,9 @@ function PlayerDetailPanel({
 
         {dtab === "record" && (
           <>
-          <ReinjuryCard player={player} protocol={protocol} setCoachPlayers={setCoachPlayers} />
+          {!injuredNow && <InjuryStartCard player={player} protocols={protocols} setCoachPlayers={setCoachPlayers} />}
+
+          {hasProtocol && <ReinjuryCard player={player} protocol={protocol} setCoachPlayers={setCoachPlayers} />}
 
           <DemoPlayerToggle player={player} setCoachPlayers={setCoachPlayers} />
 
@@ -5462,6 +6045,8 @@ function PlayerDetailPanel({
 
           <StaffNotes player={player} />
 
+          {hasProtocol && (
+            <>
           <ImagingFindingsCard player={player} onSave={onSaveImagingFindings} />
 
           <HamstringClassificationCard
@@ -5474,6 +6059,8 @@ function PlayerDetailPanel({
           />
 
           <SameInjuryPhaseComparison player={player} protocol={protocol} />
+            </>
+          )}
 
           <TreatmentCard player={player} onAddTreatments={onAddTreatments} onDeleteTreatment={onDeleteTreatment} />
 
@@ -5808,9 +6395,11 @@ function TodayCard({ player, onReport, onMenu }) {
           <Send size={18} /> 今日の日報を送る
         </button>
       )}
-      <button onClick={onMenu} className="mt-3 w-full py-2.5 rounded-xl border border-slate-600 text-sm text-slate-200 flex items-center justify-center gap-1">
-        今日のメニュー <ArrowRight size={14} />
-      </button>
+      {onMenu && (
+        <button onClick={onMenu} className="mt-3 w-full py-2.5 rounded-xl border border-slate-600 text-sm text-slate-200 flex items-center justify-center gap-1">
+          今日のメニュー <ArrowRight size={14} />
+        </button>
+      )}
     </div>
   );
 }
@@ -6086,6 +6675,8 @@ function GatePanel({
       const rows = await sbSelect(
         "gate_item_checks",
         `?player_id=eq.${encodeURIComponent(player.id)}&phase_number=eq.${phase}` +
+          // v15.40：2回目以降の怪我では、いまの怪我のチェックだけを出す（前の怪我の同じ PHASE のチェックを混ぜない）
+          (player.currentInjuryId ? `&injury_id=eq.${encodeURIComponent(player.currentInjuryId)}` : "") +
           `&select=*&order=created_at.desc`
       );
       setChecks(rows || []);
@@ -7075,7 +7666,8 @@ function PlayerLogin({ orgId, masterProtocols, playerDirectory, setPlayerDirecto
 
 function PlayerRegisterForm({ orgId, masterProtocols, setPlayerDirectory, setMyPlayer, onCancel }) {
   const [name, setName] = useState("");
-  const [protocolId, setProtocolId] = useState(masterProtocols[0]?.id ?? "");
+  // v15.40：怪我をしていない選手も登録できる（"none"＝怪我なし。プロトコルなしで登録）
+  const [protocolId, setProtocolId] = useState("");
   const [injuryDate, setInjuryDate] = useState("");
   const [pin, setPin] = useState("");
   const [pinConfirm, setPinConfirm] = useState("");
@@ -7089,10 +7681,6 @@ function PlayerRegisterForm({ orgId, masterProtocols, setPlayerDirectory, setMyP
   const selectedProtocol = masterProtocols.find((p) => p.id === protocolId) ?? null;
   const needsHamstring = selectedProtocol?.classificationScheme === "hamstring";
 
-  useEffect(() => {
-    if (!protocolId && masterProtocols[0]) setProtocolId(masterProtocols[0].id);
-  }, [masterProtocols, protocolId]);
-
   // プロトコルを変えたら分類をリセット（前の選択が残らないように）
   useEffect(() => {
     setBamic("");
@@ -7100,8 +7688,13 @@ function PlayerRegisterForm({ orgId, masterProtocols, setPlayerDirectory, setMyP
     setLocation("");
   }, [protocolId]);
 
+  const noInjury = protocolId === "none";
   const handleRegister = async () => {
-    if (!name.trim() || !protocolId) return;
+    if (!name.trim()) return;
+    if (!protocolId) {
+      setError("怪我の有無を選んでください");
+      return;
+    }
     if (needsHamstring && (!bamic || !muscle || !location)) {
       setError("BAMIC分類・損傷筋・部位をすべて選択してください");
       return;
@@ -7115,18 +7708,18 @@ function PlayerRegisterForm({ orgId, masterProtocols, setPlayerDirectory, setMyP
       return;
     }
     const initialChecklist = Array(
-      masterProtocols.find((p) => p.id === protocolId)?.phases[0]?.conditions.length ?? 0
+      noInjury ? 0 : masterProtocols.find((p) => p.id === protocolId)?.phases[0]?.conditions.length ?? 0
     ).fill(false);
     const payload = {
       id: `player-${Date.now()}`,
       org_id: orgId,
       name: name.trim(),
-      protocol_id: protocolId,
+      protocol_id: noInjury ? null : protocolId,
       current_phase: 1,
       checklist: initialChecklist,
       sos: false,
       booked_slot_id: null,
-      injury_date: injuryDate || null,
+      injury_date: noInjury ? null : injuryDate || null,
       bamic_grade: needsHamstring ? bamic : null,
       hamstring_muscle: needsHamstring ? muscle : null,
       hamstring_location: needsHamstring ? location : null,
@@ -7137,12 +7730,14 @@ function PlayerRegisterForm({ orgId, masterProtocols, setPlayerDirectory, setMyP
     try {
       const [inserted] = await sbInsert("players", payload);
       // 要件②：フェーズ滞在履歴の記録を開始（Phase1に入った日時）
-      await sbInsert("phase_history", {
-        player_id: inserted.id,
-        protocol_id: protocolId,
-        phase_number: 1,
-        entered_at: new Date().toISOString(),
-      });
+      if (!noInjury) {
+        await sbInsert("phase_history", {
+          player_id: inserted.id,
+          protocol_id: protocolId,
+          phase_number: 1,
+          entered_at: new Date().toISOString(),
+        });
+      }
       setPlayerDirectory((prev) => [...prev, { id: inserted.id, name: inserted.name }]);
       setMyPlayer(normalizePlayer({ ...inserted, reports: [], messages: [], treatments: [], phase_history: [] }));
     } catch (err) {
@@ -7168,18 +7763,19 @@ function PlayerRegisterForm({ orgId, masterProtocols, setPlayerDirectory, setMyP
           className="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm mt-1 mb-4 focus:outline-none focus:ring-2 focus:ring-blue-500"
         />
 
-        <label className="text-xs text-slate-500">怪我の種類</label>
+        <label className="text-xs text-slate-500">いまの怪我</label>
         <select
           value={protocolId}
           onChange={(e) => setProtocolId(e.target.value)}
           className="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm mt-1 mb-4 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
         >
+          <option value="">選んでください</option>
+          <option value="none">怪我なし</option>
           {masterProtocols.map((p) => (
             <option key={p.id} value={p.id}>
               {p.name}（全{p.phaseCount}段階）
             </option>
           ))}
-          {masterProtocols.length === 0 && <option value="">プロトコル未登録</option>}
         </select>
 
         {needsHamstring && (
@@ -7233,13 +7829,17 @@ function PlayerRegisterForm({ orgId, masterProtocols, setPlayerDirectory, setMyP
           </div>
         )}
 
-        <label className="text-xs text-slate-500">受傷日</label>
-        <input
-          type="date"
-          value={injuryDate}
-          onChange={(e) => setInjuryDate(e.target.value)}
-          className="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm mt-1 mb-4 focus:outline-none focus:ring-2 focus:ring-blue-500"
-        />
+        {protocolId && !noInjury && (
+          <>
+            <label className="text-xs text-slate-500">受傷日</label>
+            <input
+              type="date"
+              value={injuryDate}
+              onChange={(e) => setInjuryDate(e.target.value)}
+              className="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm mt-1 mb-4 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </>
+        )}
 
         <label className="text-xs text-slate-500">暗証番号（数字4桁）</label>
         <input
@@ -7273,7 +7873,7 @@ function PlayerRegisterForm({ orgId, masterProtocols, setPlayerDirectory, setMyP
           </button>
           <button
             onClick={handleRegister}
-            disabled={!name.trim() || !protocolId || saving}
+            disabled={!name.trim() || saving}
             className="flex-1 py-3 rounded-lg bg-blue-600 text-white font-bold text-sm hover:bg-blue-700 disabled:bg-slate-300 flex items-center justify-center gap-2"
           >
             {saving && <Loader2 size={14} className="animate-spin" />}
@@ -7905,6 +8505,496 @@ function RemainingToReturn({ player, protocol }) {
   );
 }
 
+// ============================================================
+// 毎日のコンディション記録（v15.40〜。2026-12-05 作者の依頼）
+//   全員が1画面・30秒で出せるように、ボタンと短いスライダーだけにする。
+//   怪我をしている選手には、これまでの怪我用の項目（患部の痛み・今日の状態・恐怖心など）を同じ画面の下に出す。
+//   指導者が代わりに入力するときは mode="staff"（誰が入力したかを日報に残す）。
+//   基準に当たったかどうかは DB が記録し、指導者にだけ見せる（選手の画面には出さない）。
+// ============================================================
+function Stepper({ value, onChange, step, min, max, format, label, testId }) {
+  const clamp = (v) => Math.min(max, Math.max(min, Math.round(v * 10) / 10));
+  return (
+    <div className="flex items-center gap-1" data-testid={testId}>
+      <button
+        type="button"
+        onClick={() => onChange(clamp((value ?? min) - step))}
+        className="w-10 h-10 rounded-full border border-slate-300 flex items-center justify-center text-slate-600 active:bg-slate-100"
+        aria-label={`${label}を減らす`}
+      >
+        <Minus size={16} />
+      </button>
+      <span className="min-w-[64px] text-center text-sm font-bold text-slate-800">{value === null || value === undefined ? "—" : format(value)}</span>
+      <button
+        type="button"
+        onClick={() => onChange(clamp((value ?? min) + step))}
+        className="w-10 h-10 rounded-full border border-slate-300 flex items-center justify-center text-slate-600 active:bg-slate-100"
+        aria-label={`${label}を増やす`}
+      >
+        <Plus size={16} />
+      </button>
+    </div>
+  );
+}
+
+function MiniSlider({ label, value, onChange, max = 10, testId }) {
+  return (
+    <div className="flex items-center gap-3">
+      <span className="w-20 shrink-0 text-xs text-slate-500">{label}</span>
+      <input
+        type="range"
+        min={0}
+        max={max}
+        value={value}
+        onChange={(e) => onChange(Number(e.target.value))}
+        className="flex-1 accent-blue-600"
+        aria-label={label}
+        data-testid={testId}
+      />
+      <span className="w-6 text-right text-sm font-bold text-blue-600">{value}</span>
+    </div>
+  );
+}
+
+// 体の図：部位をタップして選ぶ（複数可）。選んだ部位ごとに強さ（1〜10）
+function BodyMap({ sites, onChange }) {
+  const [view, setView] = useState("front");
+  const toggle = (id) => {
+    const next = { ...sites };
+    if (next[id]) delete next[id];
+    else next[id] = 3;
+    onChange(next);
+  };
+  const chosen = Object.keys(sites);
+  return (
+    <div data-testid="body-map">
+      <div className="flex gap-1 bg-slate-100 rounded-full p-1 w-fit mx-auto mb-2">
+        {[
+          ["front", "正面"],
+          ["back", "背面"],
+        ].map(([k, l]) => (
+          <button
+            key={k}
+            type="button"
+            onClick={() => setView(k)}
+            className={`px-4 py-1.5 rounded-full text-xs font-bold ${view === k ? "bg-white text-blue-700 shadow-sm" : "text-slate-500"}`}
+          >
+            {l}
+          </button>
+        ))}
+      </div>
+      <svg viewBox="0 0 200 364" className="w-40 mx-auto block select-none" role="group" aria-label={view === "front" ? "体の図（正面）" : "体の図（背面）"}>
+        {BODY_SITES.filter((s) => s.view === view).map((s) => {
+          const v = sites[s.id];
+          return (
+            <rect
+              key={`${view}-${s.id}`}
+              x={s.x}
+              y={s.y}
+              width={s.w}
+              height={s.h}
+              rx={s.id === "head" ? 18 : 6}
+              onClick={() => toggle(s.id)}
+              className="cursor-pointer"
+              fill={v ? `rgba(220, 38, 38, ${0.25 + v * 0.07})` : "#e2e8f0"}
+              stroke={v ? "#b91c1c" : "#94a3b8"}
+              strokeWidth="1"
+              data-site={s.id}
+            >
+              <title>{s.label}</title>
+            </rect>
+          );
+        })}
+        <text x="10" y="356" fontSize="10" fill="#94a3b8">{view === "front" ? "右" : "左"}</text>
+        <text x="182" y="356" fontSize="10" fill="#94a3b8">{view === "front" ? "左" : "右"}</text>
+      </svg>
+      {chosen.length > 0 && (
+        <div className="mt-2 space-y-1.5">
+          {chosen.map((id) => (
+            <div key={id} className="flex items-center gap-2">
+              <span className="w-24 shrink-0 text-xs font-bold text-red-700">{siteLabel(id)}</span>
+              <input
+                type="range"
+                min={1}
+                max={10}
+                value={sites[id]}
+                onChange={(e) => onChange({ ...sites, [id]: Number(e.target.value) })}
+                className="flex-1 accent-red-600"
+                aria-label={`${siteLabel(id)}の痛みの強さ`}
+              />
+              <span className="w-5 text-right text-sm font-bold text-red-600">{sites[id]}</span>
+              <button type="button" onClick={() => toggle(id)} className="p-1.5 text-slate-400" aria-label={`${siteLabel(id)}を外す`}>
+                <X size={14} />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DailyRecordForm({ orgId, player, protocol, mode = "self", onSaved, onSos }) {
+  const settings = useConditionSettings();
+  const items = settings.items;
+  const injured = isInjured(player);
+  const staffRole = useStaffRole();
+  const isSelf = mode === "self";
+  // 書きかけ（本人の入力だけ。その日のうちなら読み込み直しても残す）。形は v15.39 までと同じ名前を使う
+  const draftKey = isSelf ? `resprint.draft.report.${player.id}` : null;
+  const [draft0] = useState(() => {
+    if (!draftKey) return {};
+    const d = readDraft(draftKey);
+    return d && d.date === todayStr() ? d : {};
+  });
+  // 書きかけがなければ、前回送った日報の値から始める（v15.38〜）
+  const [prev0] = useState(() => {
+    const r = latestReport(player);
+    if (!r || draft0.date) return null;
+    const num = (v) => (v === null || v === undefined || v === "" || Number.isNaN(Number(v)) ? undefined : Number(v));
+    return {
+      date: r.date,
+      vas: num(r.vas),
+      fatigue: num(r.fatigue),
+      sleepQuality: num(r.sleepQuality),
+      mental: num(r.mental),
+      fearLevel: num(r.fear),
+      rpe: num(r.rpe),
+      sleepHours: num(r.sleepHours),
+      practiceMinutes: num(r.practiceMinutes),
+      sessionRpe: num(r.sessionRpe),
+    };
+  });
+  const start = { ...(prev0 || {}), ...draft0 };
+  const [condition, setCondition] = useState(draft0.condition ?? null);
+  const [vas, setVas] = useState(start.vas ?? 3);
+  const [fatigue, setFatigue] = useState(start.fatigue ?? 3);
+  const [sleepQuality, setSleepQuality] = useState(start.sleepQuality ?? 7);
+  const [sleepHours, setSleepHours] = useState(start.sleepHours ?? 7);
+  const [mental, setMental] = useState(start.mental ?? 3);
+  const [practiceMinutes, setPracticeMinutes] = useState(start.practiceMinutes ?? 90);
+  const [sessionRpe, setSessionRpe] = useState(start.sessionRpe ?? 5);
+  const [painSites, setPainSites] = useState(draft0.painSites ?? {});
+  const [painOpen, setPainOpen] = useState(draft0.painOpen ?? Object.keys(draft0.painSites || {}).length > 0);
+  const [honne, setHonne] = useState(draft0.honne ?? "");
+  const [stamp, setStamp] = useState(draft0.stamp ?? null);
+  // 怪我用（これまでと同じ）
+  const [selfCompensation, setSelfCompensation] = useState(draft0.selfCompensation ?? false);
+  const [selfSevereSymptom, setSelfSevereSymptom] = useState(draft0.selfSevereSymptom ?? false);
+  const [fearLevel, setFearLevel] = useState(start.fearLevel ?? 0);
+  const [slippingContact, setSlippingContact] = useState(draft0.slippingContact ?? false);
+  const [rpe, setRpe] = useState(start.rpe ?? 70);
+  const [reportMedia, setReportMedia] = useState(null);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState(null);
+  const [submitted, setSubmitted] = useState(null);
+  const touched = React.useRef(false);
+  useEffect(() => {
+    if (!draftKey) return;
+    if (!touched.current) {
+      touched.current = true;
+      return;
+    }
+    writeDraft(draftKey, {
+      date: todayStr(),
+      condition, vas, fatigue, sleepQuality, sleepHours, mental, practiceMinutes, sessionRpe,
+      painSites, painOpen, honne, stamp, selfCompensation, selfSevereSymptom, fearLevel, slippingContact, rpe,
+    });
+  }, [condition, vas, fatigue, sleepQuality, sleepHours, mental, practiceMinutes, sessionRpe, painSites, painOpen, honne, stamp,
+      selfCompensation, selfSevereSymptom, fearLevel, slippingContact, rpe]);
+
+  const handleSubmit = async () => {
+    setError(null);
+    if (items.condition && !condition) {
+      setError("体調の「良い」か「悪い」を選んでください");
+      return;
+    }
+    setSending(true);
+    const prevVas = player.reports.length ? player.reports[player.reports.length - 1].vas : null;
+    const sitesToSave = items.pain && painOpen ? painSites : {};
+    const vasValue = injured ? vas : items.pain ? painMaxOf(sitesToSave) : 0;
+    const practicing = items.practice_minutes && practiceMinutes > 0;
+    const row = {
+      player_id: player.id,
+      date: todayStr(),
+      vas: vasValue,
+      mental: items.mental ? mental : 3,
+      honne: items.honne ? honne.trim() : "",
+      fatigue: items.fatigue ? fatigue : null,
+      sleep_quality: items.sleep_quality ? sleepQuality : null,
+      sleep_hours: items.sleep_hours ? sleepHours : null,
+      practice_minutes: items.practice_minutes ? practiceMinutes : null,
+      session_rpe: items.rpe && (practicing || !items.practice_minutes) ? sessionRpe : null,
+      condition: items.condition ? condition : null,
+      stamp: items.honne ? stamp : null,
+      entered_by: isSelf ? "self" : "staff",
+      entered_by_role: isSelf ? null : staffRole,
+      self_compensation: injured ? selfCompensation : null,
+      self_severe_symptom: injured ? selfSevereSymptom : null,
+      fear_level: injured && player.currentPhase >= 5 ? fearLevel : null,
+      slipping_contact: injured && player.currentPhase >= 6 ? slippingContact : null,
+      rpe: injured && player.currentPhase >= 7 ? rpe : null,
+      attachment_id: reportMedia?.id ?? null,
+    };
+    try {
+      const [inserted] = await sbInsert("reports", row);
+      const entries = Object.entries(sitesToSave);
+      if (inserted?.id && entries.length) {
+        await sbInsert(
+          "report_pain_sites",
+          entries.map(([site, intensity]) => ({ report_id: inserted.id, player_id: player.id, site, intensity }))
+        );
+      }
+      const newReport = {
+        ...normalizePlayer({ id: player.id, reports: [{ ...row, ...(inserted || {}), report_pain_sites: entries.map(([site, intensity]) => ({ site, intensity })) }] }).reports[0],
+      };
+      onSaved?.(newReport);
+      if (injured && isSelf) {
+        setSubmitted({ vas: vasValue, prevVas, compensation: selfCompensation, severeSymptom: selfSevereSymptom });
+      } else {
+        setSubmitted({ done: true });
+      }
+      if (draftKey) writeDraft(draftKey, null);
+      setHonne("");
+      setStamp(null);
+      setSelfCompensation(false);
+      setSelfSevereSymptom(false);
+      setReportMedia(null);
+    } catch (err) {
+      setError(errText(err));
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const sectionCls = "py-3 border-t border-slate-100";
+  return (
+    <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm" data-testid="daily-record-form">
+      <div className="flex items-center justify-between gap-2 mb-1">
+        <p className="text-sm font-bold text-slate-700">{isSelf ? "今日のコンディション" : `${player.name} の今日の記録（代わりに入力）`}</p>
+        {isSelf && onSos && (
+          <button
+            type="button"
+            onClick={onSos}
+            className={`shrink-0 flex items-center gap-1 px-3 py-2 rounded-full text-xs font-bold border-2 ${
+              player.sos ? "border-red-500 bg-red-50 text-red-600" : "border-red-300 text-red-600"
+            }`}
+            data-testid="sos-button"
+          >
+            <AlertTriangle size={14} /> {player.sos ? "SOS 送信済み" : "SOS"}
+          </button>
+        )}
+      </div>
+      {prev0 && prev0.date && (
+        <p className="text-[11px] text-slate-500 mb-1" data-testid="report-prefill-note">
+          前回（{Number(prev0.date.slice(5, 7))}/{Number(prev0.date.slice(8, 10))}）の値から始めています。
+        </p>
+      )}
+
+      {items.condition && (
+        <div className="py-2 grid grid-cols-2 gap-2" data-testid="condition-buttons">
+          <button
+            type="button"
+            onClick={() => setCondition("good")}
+            className={`py-3 rounded-xl text-sm font-bold border-2 flex items-center justify-center gap-1.5 ${
+              condition === "good" ? "border-green-500 bg-green-50 text-green-700" : "border-slate-200 text-slate-500"
+            }`}
+          >
+            <ThumbsUp size={16} /> 体調 良い
+          </button>
+          <button
+            type="button"
+            onClick={() => setCondition("bad")}
+            className={`py-3 rounded-xl text-sm font-bold border-2 flex items-center justify-center gap-1.5 ${
+              condition === "bad" ? "border-amber-500 bg-amber-50 text-amber-700" : "border-slate-200 text-slate-500"
+            }`}
+          >
+            <ThumbsDown size={16} /> 体調 悪い
+          </button>
+        </div>
+      )}
+
+      {(items.fatigue || items.sleep_quality || items.sleep_hours) && (
+        <div className={`${sectionCls} space-y-2.5`}>
+          {items.fatigue && <MiniSlider label="疲労" value={fatigue} onChange={setFatigue} testId="fatigue" />}
+          {items.sleep_hours && (
+            <div className="flex items-center gap-3">
+              <span className="w-20 shrink-0 text-xs text-slate-500 flex items-center gap-1"><Moon size={12} /> 睡眠時間</span>
+              <Stepper value={sleepHours} onChange={setSleepHours} step={0.5} min={0} max={14} format={(v) => `${v} 時間`} label="睡眠時間" testId="sleep-hours" />
+            </div>
+          )}
+          {items.sleep_quality && <MiniSlider label="睡眠の質" value={sleepQuality} onChange={setSleepQuality} testId="sleep-quality" />}
+        </div>
+      )}
+
+      {items.mental && (
+        <div className={sectionCls}>
+          <div className="flex items-center gap-3">
+            <span className="w-20 shrink-0 text-xs text-slate-500">気分</span>
+            <div className="flex-1 flex justify-between">
+              {MENTAL_FACES.map((face, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  onClick={() => setMental(i + 1)}
+                  className={`w-10 h-10 rounded-full text-xl flex items-center justify-center border-2 ${
+                    mental === i + 1 ? "border-blue-500 bg-blue-50" : "border-transparent bg-slate-50"
+                  }`}
+                  aria-label={`気分 ${i + 1}`}
+                >
+                  {face}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {(items.practice_minutes || items.rpe) && (
+        <div className={`${sectionCls} space-y-2.5`}>
+          {items.practice_minutes && (
+            <div className="flex items-center gap-3">
+              <span className="w-20 shrink-0 text-xs text-slate-500 flex items-center gap-1"><Clock size={12} /> 練習時間</span>
+              <Stepper value={practiceMinutes} onChange={setPracticeMinutes} step={15} min={0} max={480}
+                format={(v) => (v === 0 ? "休み" : `${v} 分`)} label="練習時間" testId="practice-minutes" />
+            </div>
+          )}
+          {items.rpe && (!items.practice_minutes || practiceMinutes > 0) && (
+            <MiniSlider label="きつさ(RPE)" value={sessionRpe} onChange={setSessionRpe} testId="session-rpe" />
+          )}
+        </div>
+      )}
+
+      {injured && (
+        <div className={sectionCls}>
+          <MiniSlider label="患部の痛み" value={vas} onChange={setVas} testId="vas" />
+          <p className="text-[11px] text-slate-500 mt-1 ml-[92px]">
+            {VAS_ANCHORS.filter((a) => a.v <= vas).slice(-1)[0]?.label}
+          </p>
+        </div>
+      )}
+
+      {items.pain && (
+        <div className={sectionCls} data-testid="pain-section">
+          <div className="flex items-center gap-3">
+            <span className="w-20 shrink-0 text-xs text-slate-500">{injured ? "ほかの痛み" : "痛み"}</span>
+            <div className="flex-1 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setPainOpen(false)}
+                className={`py-2 rounded-lg text-xs font-bold border-2 ${!painOpen ? "border-blue-500 bg-blue-50 text-blue-700" : "border-slate-200 text-slate-500"}`}
+              >
+                なし
+              </button>
+              <button
+                type="button"
+                onClick={() => setPainOpen(true)}
+                className={`py-2 rounded-lg text-xs font-bold border-2 ${painOpen ? "border-red-500 bg-red-50 text-red-700" : "border-slate-200 text-slate-500"}`}
+              >
+                あり
+              </button>
+            </div>
+          </div>
+          {painOpen && (
+            <div className="mt-3">
+              <BodyMap sites={painSites} onChange={setPainSites} />
+            </div>
+          )}
+        </div>
+      )}
+
+      {injured && (
+        <div className={`${sectionCls} space-y-1`}>
+          <label className="flex items-start gap-3 text-sm text-slate-700 py-1.5">
+            <input type="checkbox" checked={selfSevereSymptom} onChange={(e) => setSelfSevereSymptom(e.target.checked)} className="mt-0.5 w-5 h-5 shrink-0 accent-blue-600" />
+            歩行が困難な鋭い痛みがある
+          </label>
+          <label className="flex items-start gap-3 text-sm text-slate-700 py-1.5">
+            <input type="checkbox" checked={selfCompensation} onChange={(e) => setSelfCompensation(e.target.checked)} className="mt-0.5 w-5 h-5 shrink-0 accent-blue-600" />
+            かばう動き（代償動作）が出ている
+          </label>
+          {player.currentPhase >= 5 && <MiniSlider label="恐怖心" value={fearLevel} onChange={setFearLevel} />}
+          {player.currentPhase >= 6 && (
+            <label className="flex items-start gap-3 text-sm text-slate-700 py-1.5">
+              <input type="checkbox" checked={slippingContact} onChange={(e) => setSlippingContact(e.target.checked)} className="mt-0.5 w-5 h-5 shrink-0 accent-blue-600" />
+              抜ける接地が出た
+            </label>
+          )}
+          {player.currentPhase >= 7 && (
+            <div className="flex items-center gap-3">
+              <span className="w-20 shrink-0 text-xs text-slate-500">主観的努力度</span>
+              <input type="range" min={0} max={100} step={5} value={rpe} onChange={(e) => setRpe(Number(e.target.value))} className="flex-1 accent-blue-600" aria-label="主観的努力度" />
+              <span className="w-8 text-right text-sm font-bold text-blue-600">{rpe}</span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {items.honne && (
+        <div className={sectionCls}>
+          <textarea
+            value={honne}
+            onChange={(e) => setHonne(e.target.value)}
+            rows={2}
+            placeholder={isSelf ? "本音（なくても送れます）" : "メモ"}
+            aria-label="本音"
+            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+          />
+          <div className="flex flex-wrap gap-1.5 mt-2" data-testid="stamps">
+            {STAMPS.map((st) => (
+              <button
+                key={st.key}
+                type="button"
+                onClick={() => setStamp(stamp === st.key ? null : st.key)}
+                className={`px-3 py-1.5 rounded-full text-xs font-bold border ${
+                  stamp === st.key ? "border-blue-500 bg-blue-600 text-white" : "border-slate-200 text-slate-500"
+                }`}
+              >
+                {st.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {isSelf && injured && (
+        <div className="py-2 border-t border-slate-100 flex items-center justify-between">
+          <p className="text-xs text-slate-500">写真・動画</p>
+          <MediaUploadButton playerId={player.id} orgId={orgId} context="report" contextId={todayStr()} onUploaded={(m) => setReportMedia(m)} />
+        </div>
+      )}
+      {reportMedia && (
+        <div className="mb-2">
+          <AttachmentPreview url={reportMedia.url} kind={reportMedia.kind} />
+          <button onClick={() => setReportMedia(null)} className="text-xs text-slate-400 underline mt-1 py-2">取り消す</button>
+        </div>
+      )}
+
+      {error && <p className="text-xs text-red-500 mb-2">{error}</p>}
+      <button
+        onClick={handleSubmit}
+        disabled={sending}
+        className="w-full mt-2 flex items-center justify-center gap-2 py-3 rounded-lg bg-blue-600 text-white font-bold text-sm hover:bg-blue-700 disabled:bg-slate-300"
+        data-testid="daily-submit"
+      >
+        {sending ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}
+        {sending ? "送信中..." : isSelf ? "送信する" : "代わりに記録する"}
+      </button>
+      {submitted && (
+        <div className="mt-4 pt-4 border-t border-slate-200">
+          {submitted.done ? (
+            <p className="text-sm font-bold text-green-700 flex items-center gap-1.5" data-testid="daily-sent">
+              <CheckCircle2 size={16} /> {isSelf ? "送信しました" : "記録しました"}
+            </p>
+          ) : (
+            <CriteriaResult report={submitted} />
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, setSlots, phaseMenus, onLogout }) {
   // 画面下のタブ：'home' | 'menu' | 'report' | 'chat' | 'guide' | 'more'
   // 更新などで読み込み直しても同じタブに戻れるよう、このタブの間だけ覚えておく
@@ -7919,11 +9009,13 @@ function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, 
   useEffect(() => {
     if (firstVisit) writeDraft(guideSeenKey, 1);
   }, []);
+  // 怪我の記録（プロトコル）がない選手：メニュー・PHASE・GATE は出さず、毎日の記録が中心
+  const hasProtocol = !!(player.protocolId && protocol);
   const [tab, setTab] = useState(() => {
     if (firstVisit) return "guide";
     try {
       const t = window.sessionStorage.getItem(TAB_KEY);
-      return PLAYER_TAB_DEFS.some((d) => d.key === t) ? t : "home";
+      return PLAYER_TAB_DEFS.some((d) => d.key === t) && (hasProtocol || t !== "menu") ? t : "home";
     } catch {
       return "home";
     }
@@ -7976,60 +9068,6 @@ function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, 
     }
   }, [tab, lastStaffId]);
 
-  // 日報の書きかけ（その日のうちなら、読み込み直しても残す）
-  const reportDraftKey = `resprint.draft.report.${player.id}`;
-  const [draft0] = useState(() => {
-    const d = readDraft(reportDraftKey);
-    return d && d.date === todayStr() ? d : {};
-  });
-  // v15.38：書きかけがなければ、スライダーは前回送った日報の値から始める（毎日の入力を少なくする）
-  const [prev0] = useState(() => {
-    const r = latestReport(player);
-    if (!r || draft0.date) return null;
-    const num = (v) => (v === null || v === undefined || v === "" || Number.isNaN(Number(v)) ? undefined : Number(v));
-    return { date: r.date, vas: num(r.vas), fatigue: num(r.fatigue), sleepQuality: num(r.sleepQuality), mental: num(r.mental), fearLevel: num(r.fear), rpe: num(r.rpe) };
-  });
-  const start = { ...(prev0 || {}), ...draft0 };
-  const [vas, setVas] = useState(start.vas ?? 3);
-  const [fatigue, setFatigue] = useState(start.fatigue ?? 3);
-  const [sleepQuality, setSleepQuality] = useState(start.sleepQuality ?? 7);
-  const [mental, setMental] = useState(start.mental ?? 3);
-  const [honne, setHonne] = useState(draft0.honne ?? "");
-  const [sos, setSos] = useState(draft0.sos ?? false);
-  // 本人の申告（スタッフがいない選手でも基準を出せるように）
-  const [selfCompensation, setSelfCompensation] = useState(draft0.selfCompensation ?? false);
-  const [selfSevereSymptom, setSelfSevereSymptom] = useState(draft0.selfSevereSymptom ?? false);
-  // PHASEで出し分ける項目
-  const [fearLevel, setFearLevel] = useState(start.fearLevel ?? 0);
-  const [slippingContact, setSlippingContact] = useState(draft0.slippingContact ?? false);
-  const [rpe, setRpe] = useState(start.rpe ?? 70);
-  const draftTouched = React.useRef(false);
-  useEffect(() => {
-    if (!draftTouched.current) {
-      draftTouched.current = true; // 最初の表示では保存しない
-      return;
-    }
-    writeDraft(reportDraftKey, {
-      date: todayStr(),
-      vas,
-      fatigue,
-      sleepQuality,
-      mental,
-      honne,
-      sos,
-      selfCompensation,
-      selfSevereSymptom,
-      fearLevel,
-      slippingContact,
-      rpe,
-    });
-  }, [vas, fatigue, sleepQuality, mental, honne, sos, selfCompensation, selfSevereSymptom, fearLevel, slippingContact, rpe]);
-  // 送信結果（基準の提示に使う）
-  const [submitted, setSubmitted] = useState(null);
-  // 日報に添える写真・動画（任意）
-  const [reportMedia, setReportMedia] = useState(null);
-  const [sending, setSending] = useState(false);
-  const [sent, setSent] = useState(false);
   const [error, setError] = useState(null);
   // 面談を予約した直後のお知らせ（日時）
   const [bookedNotice, setBookedNotice] = useState(null);
@@ -8058,56 +9096,17 @@ function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, 
     return () => clearInterval(interval);
   }, [player.id, setMyPlayer]);
 
-  const handleSubmitReport = async () => {
-    setSending(true);
+  // SOS は送信を待たずに、押したときに知らせる（確認してから）
+  const handleSos = async () => {
+    const ok = await askConfirm("SOS を送りますか？", { body: "指導者に、すぐに連絡がほしいことが伝わります。", okLabel: "送る" });
+    if (!ok) return;
     setError(null);
-    const prevVas = player.reports.length ? player.reports[player.reports.length - 1].vas : null;
-    const newReport = {
-      date: todayStr(),
-      vas,
-      mental,
-      honne: honne.trim(),
-      fatigue,
-      sleepQuality,
-      selfCompensation,
-      selfSevereSymptom,
-    };
     try {
-      await sbInsert("reports", {
-        player_id: player.id,
-        date: newReport.date,
-        vas: newReport.vas,
-        mental: newReport.mental,
-        honne: newReport.honne,
-        fatigue: newReport.fatigue,
-        sleep_quality: newReport.sleepQuality,
-        self_compensation: selfCompensation,
-        self_severe_symptom: selfSevereSymptom,
-        fear_level: player.currentPhase >= 5 ? fearLevel : null,
-        slipping_contact: player.currentPhase >= 6 ? slippingContact : null,
-        rpe: player.currentPhase >= 7 ? rpe : null,
-        attachment_id: reportMedia?.id ?? null,
-      });
-      await sbUpdate("players", player.id, { sos });
-      setMyPlayer((prev) => ({ ...prev, sos, reports: [...prev.reports, newReport] }));
-      // 判定はしない。当てはまる基準を並べて示すためのデータだけ保持する。
-      setSubmitted({
-        vas,
-        prevVas,
-        compensation: selfCompensation,
-        severeSymptom: selfSevereSymptom,
-      });
-      setSent(true);
-      writeDraft(reportDraftKey, null); // 送信できたので下書きを消す
-      setHonne("");
-      setSos(false);
-      setSelfCompensation(false);
-      setSelfSevereSymptom(false);
-      setReportMedia(null);
+      await sbUpdate("players", player.id, { sos: true });
+      setMyPlayer((prev) => ({ ...prev, sos: true }));
+      showMessage("SOS を送りました", { body: "指導者から連絡があります。" });
     } catch (err) {
       setError(errText(err));
-    } finally {
-      setSending(false);
     }
   };
 
@@ -8223,7 +9222,9 @@ function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, 
     setMyPlayer((prev) => ({ ...prev, treatments: prev.treatments.filter((t) => t.id !== id) }));
   };
 
-  const TABS = PLAYER_TAB_DEFS.map((t) => (t.key === "chat" ? { ...t, badge: unreadStaff } : t.key === "report" ? { ...t, badge: unreadComments } : t));
+  const TABS = PLAYER_TAB_DEFS.filter((t) => hasProtocol || t.key !== "menu").map((t) =>
+    t.key === "chat" ? { ...t, badge: unreadStaff } : t.key === "report" ? { ...t, badge: unreadComments } : t
+  );
 
   return (
     <div className="max-w-md mx-auto px-4 pt-5 pb-28 space-y-5">
@@ -8231,14 +9232,16 @@ function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, 
         <div className="min-w-0">
           <h2 className="font-bold text-xl text-slate-800 truncate">{player.name}</h2>
         </div>
-        <span className={`shrink-0 text-xs font-bold px-2.5 py-1 rounded-full bg-white border border-slate-200 ${PHASE_TEXT_COLORS[player.currentPhase]}`}>
-          PHASE {player.currentPhase}/{phaseCountOf(protocol)}
-        </span>
+        {hasProtocol && (
+          <span className={`shrink-0 text-xs font-bold px-2.5 py-1 rounded-full bg-white border border-slate-200 ${PHASE_TEXT_COLORS[player.currentPhase]}`}>
+            PHASE {player.currentPhase}/{phaseCountOf(protocol)}
+          </span>
+        )}
       </div>
 
       {tab === "home" && (
         <>
-          <TodayCard player={player} onReport={() => changeTab("report")} onMenu={() => changeTab("menu")} />
+          <TodayCard player={player} onReport={() => changeTab("report")} onMenu={hasProtocol ? () => changeTab("menu") : null} />
 
           <WeeklyReview player={player} />
 
@@ -8255,6 +9258,8 @@ function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, 
             </div>
           )}
 
+          {hasProtocol && (
+          <>
           <MeetingReminder
             player={player}
             slots={slots}
@@ -8325,7 +9330,10 @@ function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, 
                 : null
             }
           />
+          </>
+          )}
 
+          {(hasProtocol || bookedSlot || availableSlots.length > 0) && (
           <div id="meeting-booking" className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm scroll-mt-24">
             <p className="text-sm font-bold text-slate-700 mb-1 flex items-center gap-1.5">
               <CalendarClock size={16} className="text-blue-600" />
@@ -8375,10 +9383,11 @@ function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, 
               </div>
             )}
           </div>
+          )}
         </>
       )}
 
-      {tab === "menu" && (
+      {tab === "menu" && hasProtocol && (
         <>
           <CumulativeMenuPanel player={player} protocol={protocol} readOnly />
 
@@ -8432,234 +9441,14 @@ function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, 
 
       {tab === "report" && (
         <>
-          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
-            <p className="text-sm font-bold text-slate-700 mb-3">今日のコンディション報告</p>
-            {prev0 && prev0.date && (
-              <p className="text-[11px] text-slate-500 -mt-2 mb-3" data-testid="report-prefill-note">
-                前回（{Number(prev0.date.slice(5, 7))}/{Number(prev0.date.slice(8, 10))}）の値から始めています。今日の状態に合わせて動かしてください。
-              </p>
-            )}
-
-            <label className="text-xs text-slate-500 flex justify-between">
-              <span>痛みの強さ（VAS）</span>
-              <span className="font-bold text-blue-600">{vas}</span>
-            </label>
-            <input
-              type="range"
-              min={0}
-              max={10}
-              value={vas}
-              onChange={(e) => setVas(Number(e.target.value))}
-              className="w-full mt-2 accent-blue-600"
-            />
-            {/* 目盛りの説明（スマホでも読める大きさで、いまの値に近いものを強調する） */}
-            <div className="mt-2 mb-4 space-y-1">
-              {VAS_ANCHORS.map((a, i) => {
-                const next = VAS_ANCHORS[i + 1]?.v ?? 11;
-                const current = vas >= a.v && vas < next;
-                return (
-                  <p
-                    key={a.v}
-                    className={`flex gap-2 text-xs leading-snug rounded-md px-2 py-1 ${
-                      current ? "bg-blue-50 text-blue-800 font-bold" : "text-slate-400"
-                    }`}
-                  >
-                    <span className="w-5 shrink-0 text-right">{a.v}</span>
-                    <span>{a.label}</span>
-                  </p>
-                );
-              })}
-            </div>
-
-            <label className="text-xs text-slate-500 flex justify-between">
-              <span>疲労度</span>
-              <span className="font-bold text-blue-600">{fatigue}</span>
-            </label>
-            <input
-              type="range"
-              min={0}
-              max={10}
-              value={fatigue}
-              onChange={(e) => setFatigue(Number(e.target.value))}
-              className="w-full mt-2 accent-blue-600"
-            />
-            <div className="flex justify-between text-[10px] text-slate-400 mb-4">
-              <span>0（疲労なし）</span>
-              <span>10（極度の疲労）</span>
-            </div>
-
-            <label className="text-xs text-slate-500 flex justify-between">
-              <span>睡眠の質</span>
-              <span className="font-bold text-blue-600">{sleepQuality}</span>
-            </label>
-            <input
-              type="range"
-              min={0}
-              max={10}
-              value={sleepQuality}
-              onChange={(e) => setSleepQuality(Number(e.target.value))}
-              className="w-full mt-2 accent-blue-600"
-            />
-            <div className="flex justify-between text-[10px] text-slate-400 mb-4">
-              <span>0（最悪）</span>
-              <span>10（最高）</span>
-            </div>
-
-            <label className="text-xs text-slate-500">今日の気分</label>
-            <div className="flex justify-between mt-2 mb-4">
-              {MENTAL_FACES.map((face, i) => (
-                <button
-                  key={i}
-                  onClick={() => setMental(i + 1)}
-                  className={`w-11 h-11 rounded-full text-xl flex items-center justify-center border-2 transition-colors ${
-                    mental === i + 1 ? "border-blue-500 bg-blue-50" : "border-transparent bg-slate-50"
-                  }`}
-                >
-                  {face}
-                </button>
-              ))}
-            </div>
-
-            <label className="text-xs text-slate-500">本音</label>
-            <textarea
-              value={honne}
-              onChange={(e) => setHonne(e.target.value)}
-              rows={3}
-              placeholder="今日感じたことを正直に書いてください"
-              className="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm mt-1 mb-3 focus:outline-none focus:ring-2 focus:ring-blue-500"
-            />
-
-            <div className="border border-slate-200 rounded-lg p-3 mb-3">
-              <div className="flex items-center justify-between">
-                <p className="text-xs font-bold text-slate-600">写真・動画（任意）</p>
-                <MediaUploadButton
-                  playerId={player.id}
-                  orgId={orgId}
-                  context="report"
-                  contextId={todayStr()}
-                  onUploaded={(m) => setReportMedia(m)}
-                />
-              </div>
-              <p className="text-[10px] text-slate-400 mt-1">
-                写真 10MB・動画 50MB まで。90日間保存。
-              </p>
-              {reportMedia && (
-                <div className="mt-1.5">
-                  <AttachmentPreview url={reportMedia.url} kind={reportMedia.kind} />
-                  <button
-                    onClick={() => setReportMedia(null)}
-                    className="text-xs text-slate-400 hover:text-red-500 underline mt-1 py-2"
-                  >
-                    取り消す
-                  </button>
-                </div>
-              )}
-            </div>
-
-            <div className="border border-slate-200 rounded-lg p-3 mb-3 space-y-2">
-              <p className="text-xs font-bold text-slate-600">今日の状態</p>
-              <label className="flex items-start gap-3 text-sm text-slate-700 py-1.5">
-                <input
-                  type="checkbox"
-                  checked={selfSevereSymptom}
-                  onChange={(e) => setSelfSevereSymptom(e.target.checked)}
-                  className="mt-0.5 w-5 h-5 shrink-0 accent-blue-600"
-                />
-                歩行が困難な鋭い痛みがある
-              </label>
-              <label className="flex items-start gap-3 text-sm text-slate-700 py-1.5">
-                <input
-                  type="checkbox"
-                  checked={selfCompensation}
-                  onChange={(e) => setSelfCompensation(e.target.checked)}
-                  className="mt-0.5 w-5 h-5 shrink-0 accent-blue-600"
-                />
-                かばう動き（代償動作）が出ている
-              </label>
-
-              {player.currentPhase >= 5 && (
-                <div className="pt-2 border-t border-slate-100">
-                  <label className="text-xs text-slate-500 flex justify-between">
-                    <span>恐怖心</span>
-                    <span className="font-bold text-slate-600">{fearLevel}</span>
-                  </label>
-                  <input
-                    type="range"
-                    min={0}
-                    max={10}
-                    value={fearLevel}
-                    onChange={(e) => setFearLevel(Number(e.target.value))}
-                    className="w-full mt-1 accent-blue-600"
-                  />
-                  <div className="flex justify-between text-[10px] text-slate-400">
-                    <span>0（なし）</span>
-                    <span>10（強い）</span>
-                  </div>
-                </div>
-              )}
-
-              {player.currentPhase >= 6 && (
-                <div className="pt-2 border-t border-slate-100">
-                  <label className="flex items-start gap-3 text-sm text-slate-700 py-1.5">
-                    <input
-                      type="checkbox"
-                      checked={slippingContact}
-                      onChange={(e) => setSlippingContact(e.target.checked)}
-                      className="mt-0.5 w-5 h-5 shrink-0 accent-blue-600"
-                    />
-                    抜ける接地が出た
-                  </label>
-                  <p className="text-[11px] text-slate-400 mt-1 ml-8">
-                    抜ける接地＝地面を蹴る → 脚が流れる → 前接地になる接地。
-                  </p>
-                </div>
-              )}
-
-              {player.currentPhase >= 7 && (
-                <div className="pt-2 border-t border-slate-100">
-                  <label className="text-xs text-slate-500 flex justify-between">
-                    <span>主観的努力度</span>
-                    <span className="font-bold text-slate-600">{rpe}</span>
-                  </label>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    step={5}
-                    value={rpe}
-                    onChange={(e) => setRpe(Number(e.target.value))}
-                    className="w-full mt-1 accent-blue-600"
-                  />
-                </div>
-              )}
-            </div>
-
-            <button
-              onClick={() => setSos((v) => !v)}
-              className={`w-full flex items-center justify-center gap-2 py-3 rounded-lg text-sm font-bold mb-3 border-2 transition-colors ${
-                sos ? "border-red-500 bg-red-50 text-red-600" : "border-slate-200 text-slate-400"
-              }`}
-            >
-              <AlertTriangle size={16} />
-              {sos ? "指導者に連絡します（SOS）" : "指導者に連絡する（SOS）"}
-            </button>
-
-            {error && <p className="text-xs text-red-500 mb-2">{error}</p>}
-
-            <button
-              onClick={handleSubmitReport}
-              disabled={sending}
-              className="w-full flex items-center justify-center gap-2 py-3 rounded-lg bg-blue-600 text-white font-bold text-sm hover:bg-blue-700 disabled:bg-slate-300"
-            >
-              {sending ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}
-              {sending ? "送信中..." : "指導者に送信する"}
-            </button>
-            {sent && submitted && (
-              <div className="mt-4 pt-4 border-t border-slate-200">
-                <CriteriaResult report={submitted} />
-              </div>
-            )}
-          </div>
+          <DailyRecordForm
+            orgId={orgId}
+            player={player}
+            protocol={protocol}
+            onSaved={(r) => setMyPlayer((prev) => ({ ...prev, reports: [...prev.reports, r] }))}
+            onSos={handleSos}
+          />
+          {error && <p className="text-xs text-red-500">{error}</p>}
 
           <ReportThread player={player} viewer="self" />
 
@@ -8668,6 +9457,9 @@ function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, 
               <TrendingUp size={16} className="text-blue-600" /> これまでの記録
             </p>
             <SimpleTrendChart reports={player.reports} />
+            <div className="mt-4">
+              <ConditionTrends reports={player.reports} />
+            </div>
           </div>
 
         </>
@@ -8694,13 +9486,17 @@ function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, 
 
       {tab === "more" && (
         <>
-          <RecoverySummary player={player} protocol={protocol} />
+          {hasProtocol && (
+            <>
+              <RecoverySummary player={player} protocol={protocol} />
 
-          <InjuryDateCard orgId={orgId} player={player} protocol={protocol} setMyPlayer={setMyPlayer} />
+              <InjuryDateCard orgId={orgId} player={player} protocol={protocol} setMyPlayer={setMyPlayer} />
 
-          <SameInjuryPhaseComparison player={player} protocol={protocol} />
+              <SameInjuryPhaseComparison player={player} protocol={protocol} />
 
-          <HamstringClassificationCard orgId={orgId} player={player} protocol={protocol} readOnly />
+              <HamstringClassificationCard orgId={orgId} player={player} protocol={protocol} readOnly />
+            </>
+          )}
 
           <TreatmentCard player={player} onAddTreatments={addPlayerTreatments} onDeleteTreatment={deletePlayerTreatment} />
 
@@ -9499,9 +10295,14 @@ function buildExports(players, protocols, anonymous) {
     },
     reports: {
       file: "日報.csv",
-      header: ["選手", "日付", "痛み", "疲労度", "睡眠の質", "気分", "恐怖心", "抜ける接地", "RPE", "本音"],
+      // v15.40：毎日のコンディションの列を後ろに足した（前の列の並びは変えない）
+      header: ["選手", "日付", "痛み", "疲労度", "睡眠の質", "気分", "恐怖心", "抜ける接地", "RPE", "本音",
+        "体調", "睡眠時間", "練習時間（分）", "きつさ（0〜10）", "負荷", "痛みの部位", "スタンプ", "入力"],
       rows: players.flatMap((p, i) =>
-        p.reports.map((r) => [nameOf(p, i), r.date || "", r.vas ?? "", r.fatigue ?? "", r.sleepQuality ?? "", r.mental ?? "", r.fear ?? "", r.slippingContact == null ? "" : r.slippingContact ? "あり" : "なし", r.rpe ?? "", anonymous ? "" : r.honne || ""])
+        p.reports.map((r) => [nameOf(p, i), r.date || "", r.vas ?? "", r.fatigue ?? "", r.sleepQuality ?? "", r.mental ?? "", r.fear ?? "", r.slippingContact == null ? "" : r.slippingContact ? "あり" : "なし", r.rpe ?? "", anonymous ? "" : r.honne || "",
+          r.condition === "good" ? "良い" : r.condition === "bad" ? "悪い" : "", r.sleepHours ?? "", r.practiceMinutes ?? "", r.sessionRpe ?? "",
+          sessionLoadOf(r) ?? "", Object.entries(r.painSites || {}).map(([k, n]) => `${siteLabel(k)} ${n}`).join(" / "),
+          r.stamp ? stampLabel(r.stamp) : "", r.enteredBy === "staff" ? "指導者" : r.enteredBy === "self" ? "本人" : ""])
       ),
     },
     phases: {
@@ -10031,7 +10832,8 @@ function UnrepliedReports({ players, onOpen }) {
   const candidates = useMemo(
     () =>
       players
-        .filter((p) => !p.isDemo && !isGraduatedOut(p))
+        // 怪我人と、復帰して間もない（復帰者リストに移る前の）選手だけ。怪我をしていない人の毎日の記録は含めない
+        .filter((p) => !p.isDemo && (isInjured(p) || (p.protocolId && !isGraduatedOut(p))))
         .flatMap((p) => p.reports.filter((r) => isRecentReport(r, nowMin * 60000)).map((r) => ({ player: p, report: r })))
         .sort((a, b) => b.report.date.localeCompare(a.report.date) || Number(b.report.id) - Number(a.report.id)),
     [players, nowMin]
