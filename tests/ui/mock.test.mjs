@@ -1484,7 +1484,11 @@ try {
     const rowNames = () => c.$$eval('[data-testid="healthy-row"] p.text-sm', (ns) => ns.map((n) => n.innerText));
     ok((await rowNames()).join() === "佐藤 花子,鈴木 一郎,高橋 次郎", "基準に当たった選手 → 見守り中 → 未入力 → それ以外の順 " + (await rowNames()).join());
     t = await text(c);
-    ok(t.includes("痛み 6") && t.includes("復帰後5日") && t.includes("未入力") && t.includes("体調 悪い・睡眠 5.5時間・練習 120分"), "該当した事実・復帰後の日数・未入力・今日の記録が一目で分かる");
+    ok(t.includes("痛み 6") && t.includes("復帰後5日") && t.includes("未入力") && t.includes("睡眠 5.5時間") && t.includes("練習 120分") && t.includes("負荷 720"), "該当した事実・復帰後の日数・未入力・今日の記録が一目で分かる");
+    {
+      const red = await c.$$eval('[data-testid="today-values"] span.text-red-700', (ns) => ns.map((n) => n.innerText));
+      ok(red.includes("睡眠 5.5時間") && red.includes("体調 悪い") && red.includes("痛み 6") && !red.includes("練習 120分"), "基準の値に当たった項目だけ赤くする " + red.join(","));
+    }
     ok(!!(await c.$('[data-testid="team-week-summary"]')) && t.includes("今週のまとめ") && t.includes("このアプリは診断を行いません"), "週のまとめと免責文が出る");
     await clickText(c, "基準該当だけ"); await sleep(200);
     ok((await c.$$('[data-testid="healthy-row"]')).length === 1, "基準該当だけに絞れる");
@@ -1492,13 +1496,21 @@ try {
     ok((await rowNames()).join() === "鈴木 一郎", "復帰者だけに絞れる");
     await clickText(c, "未入力だけ"); await sleep(200);
     ok((await rowNames()).join() === "鈴木 一郎", "未入力だけに絞れる");
+    await clickText(c, "未入力の人に連絡"); await sleep(200);
+    ok((await text(c)).includes("選手 1名のチャットに送ります") && (await c.$eval("textarea", (x) => x.value)).includes("コンディションの記録"), "未入力の人だけに、記録のお願いを送れる");
+    await clickText(c, "送る", "div.bg-slate-50 button"); await sleep(300);
+    await clickText(c, "送る", "div[role=dialog] button, .fixed button"); await sleep(800);
+    ok(st2.posts.some((x) => x.p === "/rest/v1/messages" && Array.isArray(x.b) && x.b.length === 1 && x.b[0].player_id === "p-3"), "未入力の選手のチャットにだけ入る");
     await clickText(c, "すべて"); await sleep(200);
     await clickText(c, "佐藤 花子"); await sleep(500);
     const tabs = await c.$$eval("div.sticky button", (bs) => bs.map((b) => b.innerText.trim()));
     ok(!tabs.some((x) => x.startsWith("GATE") || x.startsWith("メニュー")), "怪我なしの選手の詳細には GATE・メニューを出さない " + tabs.join(","));
     t = await text(c);
     ok(t.includes("毎日のコンディション") && t.includes("該当する基準") && !!(await c.$('[data-testid="pain-sites"]')), "詳細に今日の記録・該当する基準・痛みの部位が出る");
-    ok(!!(await c.$('[data-testid="chart-load"]')) && !!(await c.$('[data-testid="chart-sleep"]')), "睡眠時間と負荷（きつさ×練習時間）のグラフ");
+    ok(!!(await c.$('[data-testid="chart-load"]')) && !!(await c.$('[data-testid="chart-sleep"]')) && !!(await c.$('[data-testid="chart-condition"]')), "睡眠時間・負荷（きつさ×練習時間）・体調のグラフ");
+    ok((await c.$eval('[data-testid="load-weeks"]', (x) => x.innerText)).includes("直近7日の合計 720"), "負荷の直近7日の合計と、その前の週平均を数字で出す");
+    await clickText(c, "痛み", '[data-testid="condition-trends"] button'); await sleep(200);
+    ok(!!(await c.$('[data-testid="chart-pain"]')), "ボタンで痛みのグラフを足せる");
     await c.click('[data-testid="proxy-open"]'); await sleep(300);
     await c.click('[data-testid="daily-record-form"] [data-testid="condition-buttons"] button'); await sleep(100);
     await c.click('[data-testid="daily-submit"]'); await sleep(1000);
