@@ -906,8 +906,8 @@ try {
     st.reports = [
       { id: 1, player_id: "p-1", date: ld(-10), vas: 6, mental: 3, fatigue: 5, sleep_quality: 6, created_at: iso(new Date(Date.now() - 10 * 86400000)) },
       { id: 2, player_id: "p-1", date: ld(-8), vas: 4, mental: 3, fatigue: 3, sleep_quality: 8, created_at: iso(new Date(Date.now() - 8 * 86400000)) },
-      { id: 3, player_id: "p-1", date: ld(-2), vas: 3, mental: 3, fatigue: 2, sleep_quality: 7, created_at: iso(new Date(Date.now() - 2 * 86400000)) },
-      { id: 4, player_id: "p-1", date: ld(-1), vas: 2, mental: 3, fatigue: 4, sleep_quality: 8, created_at: iso(new Date(Date.now() - 1 * 86400000)) },
+      { id: 3, player_id: "p-1", date: ld(-2), vas: 3, mental: 3, fatigue: 2, sleep_quality: 7, sleep_hours: 7, created_at: iso(new Date(Date.now() - 2 * 86400000)) },
+      { id: 4, player_id: "p-1", date: ld(-1), vas: 2, mental: 3, fatigue: 4, sleep_quality: 8, sleep_hours: 6, created_at: iso(new Date(Date.now() - 1 * 86400000)) },
     ];
     st.logs = [{ exercise_id: 1, done_on: ld(-1) }, { exercise_id: 2, done_on: ld(-1) }, { exercise_id: 1, done_on: ld(-2) }, { exercise_id: 1, done_on: ld(-9) }];
     const p = await newPage(st);
@@ -916,8 +916,9 @@ try {
     const card = await p.evaluate(() => document.querySelector('[data-testid="weekly-review"]')?.innerText || "");
     const row = (label) => card.split("\n").find((l) => l.startsWith(label)) || "";
     ok(card.includes("今週のふり返り") && card.includes("この7日") && card.includes("その前の7日"), "選手ホームに「今週のふり返り」が出る");
-    ok(/2日\s+2日/.test(row("日報を送った日")) && /3回\s+1回/.test(row("メニューの「やった」")), "日報の日数と「やった」の回数を2週で並べる " + JSON.stringify(card));
+    ok(/2日\s+2日/.test(row("記録した日")) && /3回\s+1回/.test(row("メニューの「やった」")), "日報の日数と「やった」の回数を2週で並べる " + JSON.stringify(card));
     ok(/2\.5\s+5/.test(row("痛みの平均")) && /3\s+4/.test(row("疲労度の平均")) && /7\.5\s+7/.test(row("睡眠の質の平均")), "痛み・疲労度・睡眠の質の平均を並べる");
+    ok(/6\.5時間\s+—/.test(row("睡眠時間の平均")) && !row("練習の負荷の合計") && !row("体調「悪い」の日"), "睡眠時間の平均を並べる。記録のない項目の行は出さない " + JSON.stringify(row("睡眠時間の平均")));
     ok(!/良く|悪く|改善|悪化/.test(card), "良い・悪いは書かない");
     if (process.env.SHOT_DIR) await p.screenshot({ path: process.env.SHOT_DIR + "/weekly-review.png", fullPage: true });
     ok(await noOverflow(p) && p.errs.length === 0, "横にはみ出さない・例外なし " + p.errs.join("|"));
@@ -1489,6 +1490,10 @@ try {
       const red = await c.$$eval('[data-testid="today-values"] span.text-red-700', (ns) => ns.map((n) => n.innerText));
       ok(red.includes("睡眠 5.5時間") && red.includes("体調 悪い") && red.includes("痛み 6") && !red.includes("練習 120分"), "基準の値に当たった項目だけ赤くする " + red.join(","));
     }
+    {
+      const d7 = await c.$$eval('[data-testid="days7"]', (ns) => ns.map((n) => n.innerText));
+      ok(d7.length === (await c.$$('[data-testid="healthy-row"]')).length && d7.every((x) => /^7日中[0-7]日$/.test(x)), "一覧に直近7日の記録した日数を出す " + d7.join(","));
+    }
     ok(!!(await c.$('[data-testid="team-week-summary"]')) && t.includes("今週のまとめ") && t.includes("このアプリは診断を行いません"), "週のまとめと免責文が出る");
     await clickText(c, "基準該当だけ"); await sleep(200);
     ok((await c.$$('[data-testid="healthy-row"]')).length === 1, "基準該当だけに絞れる");
@@ -1530,13 +1535,16 @@ try {
 
     // 指導者：コンディションの設定
     const st3 = makeState({ injuryDaysAgo: 3 });
+    st3.condSettings = { org_id: "default", monitoring_days: 28, reminder_hour: 20 };
     const s3 = await newPage(st3);
     await coachLogin(s3);
     await clickText(s3, "その他", "nav button"); await sleep(500);
     await clickText(s3, "コンディションの設定"); await sleep(300);
     await s3.click('input[aria-label="見守りの日数"]', { clickCount: 3 }); await s3.type('input[aria-label="見守りの日数"]', "14");
+    ok((await s3.$eval('[data-testid="reminder-hour"]', (x) => x.value)) === "20", "記録のお知らせの時刻は、いまの設定（20時）から始まる");
+    await s3.select('[data-testid="reminder-hour"]', "7");
     await clickText(s3, "保存する", '[data-testid="condition-settings"] button'); await sleep(800);
-    ok(st3.condSettings && st3.condSettings.org_id === "default" && st3.condSettings.monitoring_days === 14 && st3.condSettings.criteria.pain_min.value === 5, "項目・基準・見守りの日数を組織ごとに保存する " + JSON.stringify(st3.condSettings?.monitoring_days));
+    ok(st3.condSettings && st3.condSettings.org_id === "default" && st3.condSettings.monitoring_days === 14 && st3.condSettings.criteria.pain_min.value === 5 && st3.condSettings.reminder_hour === 7, "項目・基準・見守りの日数・お知らせの時刻を組織ごとに保存する " + JSON.stringify(st3.condSettings?.reminder_hour));
     ok(s3.errs.length === 0, "例外なし " + s3.errs.join("|"));
     await s3.close();
 

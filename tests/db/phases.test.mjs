@@ -1061,6 +1061,29 @@ await db.exec("update org_condition_settings set criteria = '{}'::jsonb where or
 ok(!(await rep47("2026-12-04", "9, 1, 3, 'bad', 0, 'self'")).error, "[v47] 基準をすべて外しても日報は出せる");
 await db.exec("update org_condition_settings set criteria = public.resprint_default_condition_criteria(), monitoring_days = 28 where org_id = 'comm-b'; delete from net.calls; delete from gate_item_checks where player_id = 'p47-inj'");
 
+// ===== v48：記録のお知らせの時刻を組織ごとに =====
+ok(!(await run("supabase_migration_v48_reminder_hour.sql")), "[v48] 適用 1 回目");
+ok(!(await run("supabase_migration_v48_reminder_hour.sql")), "[v48] 適用 2 回目（冪等）");
+ok((await db.query("select count(*)::int n from org_condition_settings where reminder_hour <> 20")).rows[0].n === 0, "[v48] お知らせの時刻の初期値は 20 時（これまでと同じ）");
+ok(!!(await as(U4, "update org_condition_settings set reminder_hour = 24 where org_id = 'comm-b'")).error, "[v48] 時刻は 0〜23 だけ");
+const pb1v48 = (await db.query("select completed_at, is_demo from players where id = 'p-b1'")).rows[0];
+await db.exec("delete from net.calls; delete from resprint_private.reminder_log; delete from reports where player_id = 'p-b1' and date in ('2026-12-10', '2026-12-11'); update players set completed_at = null, is_demo = false where id = 'p-b1'");
+const rr48 = async (ts) => (await db.query(`select resprint_private.run_report_reminders_at('${ts}'::timestamptz) n`)).rows[0].n;
+ok(await rr48("2026-12-10 10:00+00") === 0, "[v48] 19 時（日本時間）には送らない");
+ok(await rr48("2026-12-10 11:00+00") === 1 && (await calls())[0]?.body.body === "今日の日報がまだです", "[v48] 20 時（日本時間）に送る");
+ok(await rr48("2026-12-10 11:00+00") === 0, "[v48] 同じ日に二度は送らない");
+ok(!(await as(U4, "update org_condition_settings set reminder_hour = 7 where org_id = 'comm-b'")).error, "[v48] 組織の人は時刻を変えられる");
+await db.exec("delete from net.calls");
+ok(await rr48("2026-12-10 11:00+00") === 0 && await rr48("2026-12-10 22:00+00") === 1, "[v48] 7 時にすると、20 時には送らず 7 時（日本時間）に送る");
+await db.exec("delete from resprint_private.reminder_log; update players set completed_at = now() where id = 'p-b1'");
+ok(await rr48("2026-12-10 22:00+00") === 1, "[v48] 復帰した選手にも送る（毎日のコンディションは全員が記録するため）");
+await db.exec("delete from resprint_private.reminder_log; update players set is_demo = true where id = 'p-b1'");
+ok(await rr48("2026-12-10 22:00+00") === 0, "[v48] デモの選手には送らない");
+ok(!(await as(U1, "update org_condition_settings set reminder_hour = 5 where org_id = 'comm-b' returning org_id")).rows?.length, "[v48] ほかの組織の時刻は変えられない");
+ok(!!(await as(U4, "select resprint_private.run_report_reminders()")).error, "[v48] アプリからはお知らせの処理を呼べない");
+await db.query("update players set completed_at = $1, is_demo = $2 where id = 'p-b1'", [pb1v48.completed_at, pb1v48.is_demo]);
+await db.exec("update org_condition_settings set reminder_hour = 20; delete from net.calls; delete from resprint_private.reminder_log");
+
 // ===== ④ finalize =====
 ok(!(await run("supabase_migration_v17_finalize.sql")), "[④] v17_finalize の実行 1 回目");
 ok(!(await run("supabase_migration_v17_finalize.sql")), "[④] v17_finalize の実行 2 回目（冪等）");

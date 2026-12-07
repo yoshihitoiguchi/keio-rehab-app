@@ -70,6 +70,9 @@ export function normalizeConditionSettings(row) {
     items,
     criteria,
     monitoringDays: Number.isFinite(md) && md >= 1 ? md : DEFAULT_MONITORING_DAYS,
+    // v48：記録がまだの選手へのお知らせの時刻（日本時間の「時」）。列がない DB では設定を出さない
+    hasReminderHour: Boolean(row) && Object.prototype.hasOwnProperty.call(row, "reminder_hour"),
+    reminderHour: Number.isInteger(Number(row?.reminder_hour)) && row?.reminder_hour !== null ? Number(row.reminder_hour) : 20,
   };
 }
 

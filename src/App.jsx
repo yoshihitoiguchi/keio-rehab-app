@@ -307,7 +307,7 @@ function errText(err) {
 
 // 画面右上に表示するビルド識別子。
 // デプロイが反映されているかを一目で確認するためのもの。
-const APP_BUILD = "v15.41";
+const APP_BUILD = "v15.42";
 
 // ==================================================================
 // ログイン状態をこの端末に保存する（ホーム画面アプリ用）
@@ -3401,6 +3401,7 @@ function ConditionSettingsCard({ orgId }) {
   const [items, setItems] = useState(ctx.items);
   const [criteria, setCriteria] = useState(ctx.criteria);
   const [days, setDays] = useState(ctx.monitoringDays);
+  const [hour, setHour] = useState(ctx.reminderHour);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(null);
   useEffect(() => {
@@ -3408,6 +3409,7 @@ function ConditionSettingsCard({ orgId }) {
       setItems(ctx.items);
       setCriteria(ctx.criteria);
       setDays(ctx.monitoringDays);
+      setHour(ctx.reminderHour);
     }
   }, [ctx, open]);
   const setC = (key, patch) => setCriteria((prev) => ({ ...prev, [key]: { ...prev[key], ...patch } }));
@@ -3418,7 +3420,15 @@ function ConditionSettingsCard({ orgId }) {
     try {
       const rows = await sbUpsert(
         "org_condition_settings",
-        { org_id: orgId, items, criteria, monitoring_days: num(days, 1, 365), updated_at: new Date().toISOString() },
+        {
+          org_id: orgId,
+          items,
+          criteria,
+          monitoring_days: num(days, 1, 365),
+          // 列がない DB（v48 の前）には送らない
+          ...(ctx.hasReminderHour ? { reminder_hour: Math.min(23, Math.max(0, Number(hour) || 0)) } : {}),
+          updated_at: new Date().toISOString(),
+        },
         "org_id"
       );
       if (rows?.[0]) ctx.setRow?.(rows[0]);
@@ -3490,6 +3500,24 @@ function ConditionSettingsCard({ orgId }) {
             {numInput(days, setDays, "見守りの日数")}
             <span>日</span>
           </div>
+          {ctx.hasReminderHour && (
+            <div className="flex items-center gap-2 text-sm text-slate-700">
+              <span>記録がまだの選手へのお知らせ</span>
+              <select
+                value={hour}
+                onChange={(e) => setHour(Number(e.target.value))}
+                aria-label="お知らせの時刻"
+                data-testid="reminder-hour"
+                className="border border-slate-300 rounded-md px-2 py-1 text-sm"
+              >
+                {Array.from({ length: 24 }, (_, h) => (
+                  <option key={h} value={h}>
+                    {h}時
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           <p className="text-[10px] text-slate-400">{DISCLAIMER_MAIN}</p>
           {msg && <p className="text-xs text-slate-500">{msg}</p>}
           <button onClick={save} disabled={busy} className="w-full py-2.5 rounded-lg bg-blue-600 text-white text-sm font-bold disabled:bg-slate-300">
@@ -4809,6 +4837,8 @@ function HealthyPlayerRow({ player: p, info, selected, onSelect }) {
   const todays = r && r.date === todayStr() ? r : null;
   const unread = p.messages.filter((m) => m.sender === "player" && !m.isRead).length;
   const hasAlert = info.alerts.length > 0;
+  const week = weekWindow(0);
+  const days7 = new Set((p.reports || []).filter((x) => x.date >= week.from && x.date <= week.to).map((x) => x.date)).size;
   return (
     <button
       onClick={onSelect}
@@ -4816,7 +4846,12 @@ function HealthyPlayerRow({ player: p, info, selected, onSelect }) {
       data-testid="healthy-row"
     >
       <div className="flex items-center justify-between gap-2">
-        <p className={`text-sm font-semibold ${hasAlert ? "text-red-700" : "text-slate-800"}`}>{p.name}</p>
+        <div className="flex items-baseline gap-2 min-w-0">
+          <p className={`text-sm font-semibold ${hasAlert ? "text-red-700" : "text-slate-800"}`}>{p.name}</p>
+          <span className="text-[11px] text-slate-400 shrink-0" data-testid="days7">
+            7日中{days7}日
+          </span>
+        </div>
         <div className="flex flex-wrap items-center justify-end gap-1 shrink-0">
           {info.status.kind === "monitoring" && (
             <span className="bg-amber-100 text-amber-800 text-[10px] font-bold px-2 py-0.5 rounded-full">
@@ -6544,6 +6579,12 @@ function weekStats(reports, logs, { from, to }) {
     vas: avg("vas"),
     fatigue: avg("fatigue"),
     sleepQuality: avg("sleepQuality"),
+    sleepHours: avg("sleepHours"),
+    load: (() => {
+      const ls = rs.map((r) => sessionLoadOf(r)).filter((v) => v !== null);
+      return ls.length ? ls.reduce((a, b) => a + b, 0) : null;
+    })(),
+    badDays: rs.some((r) => r.condition) ? new Set(rs.filter((r) => r.condition === "bad").map((r) => r.date)).size : null,
   };
 }
 function WeeklyReview({ player }) {
@@ -6569,13 +6610,18 @@ function WeeklyReview({ player }) {
 
   const md = (s) => `${Number(s.slice(5, 7))}/${Number(s.slice(8, 10))}`;
   const fmt = (v, unit = "") => (v === null || v === undefined ? "—" : `${v}${unit}`);
+  const has = (k) => (cur[k] !== null && cur[k] !== undefined) || (prev[k] !== null && prev[k] !== undefined);
   const rows = [
-    { label: "日報を送った日", c: fmt(cur.reportDays, "日"), p: fmt(prev.reportDays, "日") },
-    { label: "メニューの「やった」", c: fmt(cur.doneCount, "回"), p: fmt(prev.doneCount, "回") },
+    { label: "記録した日", c: fmt(cur.reportDays, "日"), p: fmt(prev.reportDays, "日") },
+    // メニューのない選手（怪我をしていない人）には出さない
+    player.protocolId ? { label: "メニューの「やった」", c: fmt(cur.doneCount, "回"), p: fmt(prev.doneCount, "回") } : null,
+    has("badDays") ? { label: "体調「悪い」の日", c: fmt(cur.badDays, "日"), p: fmt(prev.badDays, "日") } : null,
+    has("sleepHours") ? { label: "睡眠時間の平均", c: fmt(cur.sleepHours, "時間"), p: fmt(prev.sleepHours, "時間") } : null,
+    has("load") ? { label: "練習の負荷の合計", c: fmt(cur.load), p: fmt(prev.load) } : null,
     { label: "痛みの平均", c: fmt(cur.vas), p: fmt(prev.vas) },
-    { label: "疲労度の平均", c: fmt(cur.fatigue), p: fmt(prev.fatigue) },
-    { label: "睡眠の質の平均", c: fmt(cur.sleepQuality), p: fmt(prev.sleepQuality) },
-  ];
+    has("fatigue") ? { label: "疲労度の平均", c: fmt(cur.fatigue), p: fmt(prev.fatigue) } : null,
+    has("sleepQuality") ? { label: "睡眠の質の平均", c: fmt(cur.sleepQuality), p: fmt(prev.sleepQuality) } : null,
+  ].filter(Boolean);
   return (
     <div className="bg-white rounded-2xl border border-slate-200 p-4" data-testid="weekly-review">
       <p className="text-sm font-bold text-slate-800">今週のふり返り</p>
@@ -6606,7 +6652,7 @@ function WeeklyReview({ player }) {
           ))}
         </tbody>
       </table>
-      <p className="text-[11px] text-slate-400 mt-2">痛み・疲労度・睡眠の質は 0〜10 です。</p>
+      <p className="text-[11px] text-slate-400 mt-2">痛み・疲労度・睡眠の質は 0〜10{has("load") ? "、負荷は練習時間×きつさ" : ""}です。</p>
     </div>
   );
 }
