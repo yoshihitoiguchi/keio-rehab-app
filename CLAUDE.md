@@ -256,6 +256,7 @@ normalizePlayer / normalizeSlot
 - 怪我の登録は指導者の「記録」タブ（`injury_start()`）。代わりに記録できるのは指導者だけ（`entered_by='staff'`）。
 - 体重・月経は、組織の中の役割の仕切り（サーバー側）ができるまで入れない。体の図の部位は仮。
 - v15.41（作者の依頼：ONE TAP SPORTS と比べた見直し）：一覧の今日の値を小さな札で並べ、基準の値に当たった項目だけ赤くする（事実の表示）。「未入力だけ」で絞ると「未入力の人に連絡」（記録のお願いの文が入る）。グラフはボタンで切り替え（初めは睡眠・負荷・体調）、体調は14日の丸、負荷は直近7日の合計とその前3週間の週平均を数字で出す（比率や良し悪しは出さない）。選手の送信ボタンは入力中も画面の下に残す。
+- v15.42・v48（同じ依頼の2回目）：記録がまだの選手へのお知らせ（「今日の日報がまだです」）の時刻を組織ごとに選べる（`org_condition_settings.reminder_hour`、日本時間・初期 20 時。指導者の「コンディションの設定」。列がない DB では出さない）。定期実行は毎時ちょうどに動き、その時刻の組織にだけ送る（`run_report_reminders_at`）。お知らせの相手を復帰した選手・怪我をしていない選手にも広げた（デモは除く）。一覧の各選手に「7日中n日」（直近7日に記録した日数）。選手の「今週のふり返り」に体調「悪い」の日・睡眠時間の平均・練習の負荷の合計（記録のある項目だけ）。メニューのない選手には「やった」の行を出さない。
 
 ## Supabase マイグレーションの作法
 
@@ -290,6 +291,7 @@ GitHub Actions の **「本番DBに反映」**（`.github/workflows/db-apply.yml
 | v21_coach_password | **適用済み（2026-09-28）** | 指導者パスワードを管理者が設定、照合はサーバー側（`coach_check`）。ハッシュはアプリから読めない |
 | v20_org_template | **適用済み（2026-09-28）** | 新しい組織に `default` のプロトコル・種目・段階・Phase別メニューを自動コピー。`phase_menus` の Phase 上限を 5→20 |
 | v45_phase_advance_notice | **未適用（2026-12-05 に確認。作者の判断で当面は適用しない）** | 選手が次の PHASE に進んだら（`phase_advances` に行が入ったら）指導者へ「選手が次の PHASE に進みました」を送るトリガー。トリガーの追加だけ。戻し方はファイルの冒頭 |
+| v48_reminder_hour | **適用（2026-12-07）** | `org_condition_settings.reminder_hour`（お知らせの時刻）・`resprint_private.run_report_reminders_at()`。`resprint-report-reminders` を毎時に。追加と関数の置き換えだけ。戻し方はファイルの冒頭 |
 | v47_condition | **適用（2026-12-05）** | `injuries`（怪我ごとの記録。`players` の受傷関係の列はトリガーでいまの怪我に写す）・`players.current_injury_id`・各記録表の `injury_id`・日報の列（体調・睡眠時間・練習時間・きつさ・スタンプ・入力した人）・`report_pain_sites`・`org_condition_settings`・`condition_alerts`（基準に当たった日報。指導者へ通知）・`injury_start()`。追加だけ。戻し方はファイルの冒頭 |
 | v42_auto_publish_slots | **適用済み（2026-10-31）** | 2人以上そろった日時を自動で公開するトリガー（`sync_slot`）と、過ぎた空き枠・空き時間の削除（`purge_past_schedule`、毎時）。戻し方はファイルの冒頭 |
 | v43_remaining_days | **適用済み（2026-10-31）** | `same_injury_remaining_days()`（同じ受傷の選手の、いまの PHASE から最後の PHASE までの日数）。関数の追加だけ。戻し方はファイルの冒頭 |
@@ -393,10 +395,10 @@ grep -c "ConsultationRequestCard" src/App.jsx   # 2（定義＋使用）なら�
 公開の確認は、本番の JS に番号が入っているかで行う（`curl` で `/assets/index-*.js` を取り、`v15.14` を探す）。
 
 ```js
-const APP_BUILD = "v15.41";
+const APP_BUILD = "v15.42";
 ```
 
-本番に出ているのは `v15.41`（2026-12-07 公開）。
+本番に出ているのは `v15.42`（2026-12-07 公開）。
 
 過去に「全く改善されてない」が3回続き、原因が
 **App.jsx をリポジトリ直下に置いていて `src/` に入っていなかった**ことだった。
@@ -512,7 +514,7 @@ const APP_BUILD = "v15.41";
 - 指導者は個人ごとに分かれていないので、「指導者モードで通知をオンにした端末すべて」に届く。
 - **定期実行（pg_cron、v30）**：時刻は UTC で登録してある（日本時間 = UTC + 9時間）。
   `resprint-meeting-reminders`（10分ごと：面談の24〜12時間前に1回・1時間前に1回、選手と指導者へ）／
-  `resprint-report-reminders`（毎日 11:00 UTC ＝ 20時：その日の日報がまだの選手へ「今日の日報がまだです」）／
+  `resprint-report-reminders`（v48 から毎時ちょうど：組織ごとの時刻（初期 20 時）に、その日の日報がまだの選手へ「今日の日報がまだです」）／
   `resprint-daily-backup`（毎日 18:30 UTC ＝ 3時30分：`resprint_backup.daily()`。30回分を残す）。
   同じ通知を二度送らないよう `resprint_private.reminder_log` に記録する。面談の日時（`slots.datetime`）は日本時間として扱う。
   予定の確認：`select jobname, schedule, active from cron.job;`／実行の記録：`select * from cron.job_run_details order by start_time desc limit 20;`
