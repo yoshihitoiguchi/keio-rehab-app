@@ -307,7 +307,7 @@ function errText(err) {
 
 // 画面右上に表示するビルド識別子。
 // デプロイが反映されているかを一目で確認するためのもの。
-const APP_BUILD = "v15.40";
+const APP_BUILD = "v15.41";
 
 // ==================================================================
 // ログイン状態をこの端末に保存する（ホーム画面アプリ用）
@@ -4803,6 +4803,8 @@ function sortPlayersBy(players, key) {
 
 // v15.40：「怪我をしていない人」の一覧の1行。基準に当たった事実・見守り中・未入力・今日の記録を並べるだけ
 function HealthyPlayerRow({ player: p, info, selected, onSelect }) {
+  const settings = useConditionSettings();
+  const crit = settings.criteria;
   const r = latestReport(p);
   const todays = r && r.date === todayStr() ? r : null;
   const unread = p.messages.filter((m) => m.sender === "player" && !m.isRead).length;
@@ -4841,18 +4843,30 @@ function HealthyPlayerRow({ player: p, info, selected, onSelect }) {
         </div>
       )}
       {todays && (
-        <p className="text-[11px] text-slate-500 mt-1">
+        <div className="flex flex-wrap gap-1 mt-1.5" data-testid="today-values">
           {[
-            todays.condition ? `体調 ${todays.condition === "good" ? "良い" : "悪い"}` : null,
-            todays.sleepHours !== null && todays.sleepHours !== undefined ? `睡眠 ${todays.sleepHours}時間` : null,
-            todays.practiceMinutes !== null && todays.practiceMinutes !== undefined
-              ? todays.practiceMinutes === 0 ? "練習 休み" : `練習 ${todays.practiceMinutes}分`
+            todays.condition
+              ? { k: "c", t: `体調 ${todays.condition === "good" ? "良い" : "悪い"}`, hit: todays.condition === "bad" && crit.condition_bad?.on }
               : null,
-            todays.vas ? `痛み ${todays.vas}` : null,
+            todays.sleepHours !== null && todays.sleepHours !== undefined
+              ? { k: "s", t: `睡眠 ${todays.sleepHours}時間`, hit: crit.sleep_short?.on && Number(todays.sleepHours) < Number(crit.sleep_short.hours) }
+              : null,
+            todays.practiceMinutes !== null && todays.practiceMinutes !== undefined
+              ? { k: "p", t: todays.practiceMinutes === 0 ? "練習 休み" : `練習 ${todays.practiceMinutes}分` }
+              : null,
+            sessionLoadOf(todays) !== null ? { k: "l", t: `負荷 ${sessionLoadOf(todays)}` } : null,
+            todays.vas ? { k: "v", t: `痛み ${todays.vas}`, hit: crit.pain_min?.on && Number(todays.vas) >= Number(crit.pain_min.value) } : null,
           ]
             .filter(Boolean)
-            .join("・")}
-        </p>
+            .map((x) => (
+              <span
+                key={x.k}
+                className={`text-[11px] px-1.5 py-0.5 rounded ${x.hit ? "bg-red-100 text-red-700 font-bold" : "bg-slate-100 text-slate-600"}`}
+              >
+                {x.t}
+              </span>
+            ))}
+        </div>
       )}
     </button>
   );
@@ -5410,7 +5424,18 @@ function PlayerManagement({ orgId, masterProtocols, coachPlayers, setCoachPlayer
             </li>
           )}
         </ul>
-        <BroadcastBox players={visiblePlayers} setCoachPlayers={setCoachPlayers} />
+        {listView === "healthy" ? (
+          <BroadcastBox
+            key={healthyFilter}
+            players={healthyFilter === "noReport" ? sortedPlayers : healthyPlayers}
+            setCoachPlayers={setCoachPlayers}
+            includeReturned
+            label={healthyFilter === "noReport" ? "未入力の人に連絡" : "全員に連絡"}
+            preset={healthyFilter === "noReport" ? "今日のコンディションの記録をお願いします。" : ""}
+          />
+        ) : (
+          <BroadcastBox players={visiblePlayers} setCoachPlayers={setCoachPlayers} />
+        )}
         {listView === "healthy" && <TeamWeekSummaryCard players={healthyPlayers} />}
       </div>
 
@@ -5514,21 +5539,112 @@ function DailyBars({ reports, valueOf, max, label, unit = "", color = "#2563eb",
   );
 }
 
+// 直近14日の体調（良い・悪い）を1日1つの丸で並べる
+function ConditionDots({ reports, days = 14 }) {
+  const byDate = new Map();
+  for (const r of reports || []) if (r.date && r.condition) byDate.set(r.date, r.condition);
+  const list = [];
+  for (let i = days - 1; i >= 0; i--) {
+    const d = new Date();
+    d.setDate(d.getDate() - i);
+    const key = localDateStr(d);
+    list.push({ key, c: byDate.get(key) || null });
+  }
+  const bad = list.filter((x) => x.c === "bad").length;
+  return (
+    <div data-testid="chart-condition">
+      <p className="text-xs text-slate-500 flex justify-between">
+        <span>体調</span>
+        <span className="text-slate-600">
+          悪い <span className="font-bold text-slate-700">{bad}</span> 日／{days}日
+        </span>
+      </p>
+      <div className="mt-1.5 flex justify-between">
+        {list.map((x) => (
+          <span
+            key={x.key}
+            title={x.key}
+            className={`w-4 h-4 rounded-full ${x.c === "good" ? "bg-green-500" : x.c === "bad" ? "bg-amber-500" : "bg-slate-200"}`}
+          />
+        ))}
+      </div>
+      <p className="mt-1 text-[10px] text-slate-400 flex gap-3">
+        <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-green-500" />良い</span>
+        <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-amber-500" />悪い</span>
+      </p>
+    </div>
+  );
+}
+
+// 練習の負荷の合計（直近7日）と、その前の3週間の1週間あたりの平均。数字を並べるだけ
+function loadWeeks(reports, now = new Date()) {
+  const dayKey = (off) => {
+    const d = new Date(now);
+    d.setDate(d.getDate() - off);
+    return localDateStr(d);
+  };
+  const sumRange = (from, to) =>
+    (reports || []).reduce((s, r) => {
+      const l = sessionLoadOf(r);
+      return r.date && r.date >= from && r.date <= to && l !== null ? s + l : s;
+    }, 0);
+  const recent = sumRange(dayKey(6), dayKey(0));
+  const before = sumRange(dayKey(27), dayKey(7));
+  return { recent, beforeAvg: Math.round(before / 3) };
+}
+
+const TREND_CHIPS = [
+  { key: "sleep", label: "睡眠" },
+  { key: "load", label: "負荷" },
+  { key: "practice", label: "練習時間" },
+  { key: "pain", label: "痛み" },
+  { key: "condition", label: "体調" },
+];
+
 function ConditionTrends({ reports }) {
   const has = (k) => (reports || []).some((r) => r[k] !== null && r[k] !== undefined);
   const anyLoad = (reports || []).some((r) => sessionLoadOf(r) !== null);
-  if (!has("sleepHours") && !anyLoad && !has("condition")) return null;
+  const avail = {
+    sleep: has("sleepHours"),
+    load: anyLoad,
+    practice: has("practiceMinutes"),
+    pain: (reports || []).length > 0,
+    condition: has("condition"),
+  };
+  const [shown, setShown] = useState({ sleep: true, load: true, condition: true });
+  if (!avail.sleep && !avail.load && !avail.condition) return null;
+  const on = (k) => avail[k] && shown[k];
+  const lw = anyLoad ? loadWeeks(reports) : null;
   return (
     <div className="space-y-3" data-testid="condition-trends">
-      {has("sleepHours") && <DailyBars reports={reports} valueOf={(r) => r.sleepHours} max={10} label="睡眠時間" unit="時間" color="#6366f1" testId="chart-sleep" />}
-      {anyLoad && (
-        <DailyBars reports={reports} valueOf={(r) => sessionLoadOf(r)} label="練習の負荷（きつさ×練習時間）" color="#f97316" testId="chart-load" />
+      <div className="flex flex-wrap gap-1.5">
+        {TREND_CHIPS.filter((c) => avail[c.key]).map((c) => (
+          <button
+            key={c.key}
+            type="button"
+            onClick={() => setShown((prev) => ({ ...prev, [c.key]: !prev[c.key] }))}
+            aria-pressed={!!shown[c.key]}
+            className={`px-3 py-1.5 rounded-full text-xs font-bold border ${
+              shown[c.key] ? "border-blue-600 bg-blue-600 text-white" : "border-slate-200 text-slate-500"
+            }`}
+          >
+            {c.label}
+          </button>
+        ))}
+      </div>
+      {on("condition") && <ConditionDots reports={reports} />}
+      {on("sleep") && <DailyBars reports={reports} valueOf={(r) => r.sleepHours} max={10} label="睡眠時間" unit="時間" color="#6366f1" testId="chart-sleep" />}
+      {on("load") && (
+        <div>
+          <DailyBars reports={reports} valueOf={(r) => sessionLoadOf(r)} label="練習の負荷（きつさ×練習時間）" color="#f97316" testId="chart-load" />
+          <p className="text-[11px] text-slate-500 mt-1" data-testid="load-weeks">
+            直近7日の合計 <span className="font-bold text-slate-700">{lw.recent}</span>
+            ・その前の3週間の週平均 <span className="font-bold text-slate-700">{lw.beforeAvg}</span>
+          </p>
+        </div>
       )}
-      {has("practiceMinutes") && <DailyBars reports={reports} valueOf={(r) => r.practiceMinutes} label="練習時間" unit="分" color="#0ea5e9" />}
-      <DailyBars reports={reports} valueOf={(r) => r.vas} max={10} label="痛み" color="#ef4444" testId="chart-pain" />
-      {has("condition") && (
-        <DailyBars reports={reports} valueOf={(r) => (r.condition === "bad" ? 1 : r.condition === "good" ? 0 : null)} max={1} label="体調「悪い」の日" color="#f59e0b" />
-      )}
+      {on("practice") && <DailyBars reports={reports} valueOf={(r) => r.practiceMinutes} label="練習時間" unit="分" color="#0ea5e9" />}
+      {on("pain") && <DailyBars reports={reports} valueOf={(r) => r.vas} max={10} label="痛み" color="#ef4444" testId="chart-pain" />}
     </div>
   );
 }
@@ -8971,6 +9087,7 @@ function DailyRecordForm({ orgId, player, protocol, mode = "self", onSaved, onSo
       )}
 
       {error && <p className="text-xs text-red-500 mb-2">{error}</p>}
+      <div className={isSelf ? "sticky bottom-[76px] z-10 -mx-5 px-5 pt-2 pb-1 bg-white/95" : ""}>
       <button
         onClick={handleSubmit}
         disabled={sending}
@@ -8980,6 +9097,7 @@ function DailyRecordForm({ orgId, player, protocol, mode = "self", onSaved, onSo
         {sending ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}
         {sending ? "送信中..." : isSelf ? "送信する" : "代わりに記録する"}
       </button>
+      </div>
       {submitted && (
         <div className="mt-4 pt-4 border-t border-slate-200">
           {submitted.done ? (
@@ -9846,13 +9964,13 @@ function TermsEditor() {
 }
 
 // 指導者：組織の選手全員へのお知らせ（各選手のチャットに同じ文を入れる。通知も届く）
-function BroadcastBox({ players, setCoachPlayers }) {
+function BroadcastBox({ players, setCoachPlayers, label = "全員に連絡", includeReturned = false, preset = "" }) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
   const role = useStaffRole();
   const [sending, setSending] = useState(false);
   const [error, setError] = useState(null);
-  const targets = players.filter((p) => !p.completedAt);
+  const targets = includeReturned ? players : players.filter((p) => !p.completedAt);
   if (targets.length === 0) return null;
   const send = async () => {
     const content = text.trim();
@@ -9884,16 +10002,19 @@ function BroadcastBox({ players, setCoachPlayers }) {
   if (!open) {
     return (
       <button
-        onClick={() => setOpen(true)}
+        onClick={() => {
+          if (!text && preset) setText(preset);
+          setOpen(true);
+        }}
         className="w-full py-2.5 text-sm font-bold text-blue-700 border-t border-slate-200 flex items-center justify-center gap-1.5"
       >
-        <Megaphone size={15} /> 全員に連絡
+        <Megaphone size={15} /> {label}
       </button>
     );
   }
   return (
     <div className="border-t border-slate-200 p-3 space-y-2 bg-slate-50">
-      <p className="text-xs font-bold text-slate-600">現役の選手 {targets.length}名のチャットに送ります</p>
+      <p className="text-xs font-bold text-slate-600">{includeReturned ? "" : "現役の"}選手 {targets.length}名のチャットに送ります</p>
       <textarea
         value={text}
         onChange={(e) => setText(e.target.value)}
