@@ -1128,6 +1128,32 @@ ok(!!(await run2("update players set jiss_grade = 'I-2' where id = 'p50-me'")) &
 ok((await db.query("select jiss_grade from injuries where player_id = 'p50-me'")).rows[0]?.jiss_grade === "III-3", "[v50] いまの怪我にも写る");
 await db.exec("delete from players where id like 'p50-%'");
 
+// ===== v51：共通の動画を書き換えられるのは keiotf と管理者だけ（ほかの組織は自分の組織だけの動画） =====
+await db.exec("insert into exercise_videos (name, video_url) values ('Share51', 'https://youtu.be/shared') on conflict do nothing");
+ok(!(await run("supabase_migration_v51_org_videos.sql")), "[v51] 適用 1 回目");
+ok(!(await run("supabase_migration_v51_org_videos.sql")), "[v51] 適用 2 回目（冪等）");
+ok((await db.query("select org_id from exercise_videos where name = 'Share51'")).rows[0]?.org_id === null, "[v51] これまでの動画は共通の動画として残る");
+await as(ADMIN, "select public.admin_create_org('keiotf','慶應51','keiotf-pass51')");
+await as(ADMIN, "select public.admin_set_coach_password('keiotf','coach-k-v51')");
+await as(ADMIN, "select public.admin_set_coach_password('comm-b','coach-b-v51')");
+const UK = randomUUID();
+await db.exec(`insert into auth.users (id, is_anonymous) values ('${UK}', true)`);
+await as(UK, "select public.org_login('keiotf','keiotf-pass51')");
+await as(U4, "select public.org_login('comm-b','comm-b-newpass')");
+ok(one(await as(U4, "select public.exercise_video_set('comm-b','coach-b-v51','Share51','https://youtu.be/bteam')")) === true, "[v51] ほかの組織の指導者も、自分の組織用には登録できる");
+ok((await db.query("select video_url from exercise_videos where name = 'Share51' and org_id is null")).rows[0]?.video_url === "https://youtu.be/shared", "[v51] ほかの組織の指導者が登録しても、共通の動画は変わらない");
+ok((await as(UK, "select video_url from exercise_videos where name = 'Share51'")).rows?.map((r) => r.video_url).join() === "https://youtu.be/shared", "[v51] 慶應からは、ほかの組織の動画は見えない");
+ok((await as(U4, "select video_url from exercise_videos where name = 'Share51' order by org_id nulls first")).rows?.map((r) => r.video_url).join() === "https://youtu.be/shared,https://youtu.be/bteam", "[v51] ほかの組織からは、共通の動画と自分の組織の動画が見える");
+ok(one(await as(U4, "select public.exercise_video_set('comm-b','coach-b-v51','Share51','')")) === true
+   && (await db.query("select count(*)::int n from exercise_videos where name = 'Share51'")).rows[0].n === 1
+   && (await db.query("select video_url from exercise_videos where name = 'Share51'")).rows[0].video_url === "https://youtu.be/shared", "[v51] ほかの組織が空にすると、自分の行だけ消えて共通の動画は残る");
+ok(one(await as(UK, "select public.exercise_video_set('keiotf','coach-k-v51','Share51','https://youtu.be/k2')")) === true
+   && (await db.query("select video_url from exercise_videos where name = 'Share51' and org_id is null")).rows[0]?.video_url === "https://youtu.be/k2", "[v51] 慶應の指導者は共通の動画を変えられる");
+ok(!!(await as(UK, "select public.exercise_video_set('keiotf','wrong','Share51','https://youtu.be/k3')")).error, "[v51] 慶應でもパスワードが違えば登録できない");
+ok(!!(await as(U4, "select public.exercise_video_set('keiotf','coach-k-v51','Share51','https://youtu.be/evil')")).error, "[v51] 慶應に入っていない人は、慶應のパスワードを知っていても共通の動画を変えられない");
+ok(one(await as(ADMIN, "select public.exercise_video_set(null, null, 'Share51', '')")) === true
+   && (await db.query("select count(*)::int n from exercise_videos where name = 'Share51'")).rows[0].n === 0, "[v51] 管理者は共通の動画を消せる");
+
 // ===== ④ finalize =====
 ok(!(await run("supabase_migration_v17_finalize.sql")), "[④] v17_finalize の実行 1 回目");
 ok(!(await run("supabase_migration_v17_finalize.sql")), "[④] v17_finalize の実行 2 回目（冪等）");

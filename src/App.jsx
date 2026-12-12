@@ -307,7 +307,9 @@ function errText(err) {
 
 // 画面右上に表示するビルド識別子。
 // デプロイが反映されているかを一目で確認するためのもの。
-const APP_BUILD = "v15.44";
+const APP_BUILD = "v15.45";
+// 種目の動画の「共通の動画」を書き換えられる組織（v51。ほかの組織の指導者が登録した動画は、その組織にだけ出る）
+const VIDEO_MASTER_ORG = "keiotf";
 
 // ==================================================================
 // ログイン状態をこの端末に保存する（ホーム画面アプリ用）
@@ -10632,7 +10634,10 @@ function ExerciseVideo({ exercise, videoUrl, canEdit, onSaved }) {
 
   const edit = async () => {
     const next = await askText(`${exercise.name} の動画`, {
-      body: "YouTube などの URL を貼り付けてください。すべての組織の同じ種目に出ます。空にすると、種目名での検索に戻ります。",
+      body:
+        exercise.org_id === VIDEO_MASTER_ORG
+          ? "YouTube などの URL を貼り付けてください。すべての組織の同じ種目に出ます。空にすると、種目名での検索に戻ります。"
+          : "YouTube などの URL を貼り付けてください。この組織の同じ種目に出ます。空にすると、共通の動画に戻ります。",
       initial: videoUrl || "",
       placeholder: "https://www.youtube.com/watch?v=...",
       okLabel: "保存する",
@@ -12406,7 +12411,8 @@ function CumulativeMenuPanel({ player, protocol, readOnly, onChanged }) {
   const [steps, setSteps] = useState([]);
   const [progress, setProgress] = useState([]);
   const [logs, setLogs] = useState([]);
-  const [videos, setVideos] = useState({}); // 種目名 → 動画の URL（全組織で共通）
+  const [videos, setVideos] = useState({}); // 種目名 → 動画の URL（自分の組織の動画があればそちら、なければ共通の動画）
+  const [sharedVideos, setSharedVideos] = useState({}); // 種目名 → 共通の動画の URL（v51）
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -12433,11 +12439,14 @@ function CumulativeMenuPanel({ player, protocol, readOnly, onChanged }) {
         `?player_id=eq.${encodeURIComponent(player.id)}&done_on=gte.${localDateStr(new Date(Date.now() - 6 * 86400000))}&select=exercise_id,done_on`
       ).catch(() => []),
       // 種目の動画（読めなくてもメニューは出す）
-      sbSelect("exercise_videos", "?select=name,video_url").catch(() => []),
+      sbSelect("exercise_videos", "?select=*").catch(() => []),
     ])
       .then(([e, s, p, l, v]) => {
         if (!active) return;
-        setVideos(Object.fromEntries((v || []).map((x) => [x.name, x.video_url])));
+        // org_id が空＝共通の動画。組織の動画（読めるのは自分の組織の分だけ）を上に重ねる（v51）
+        const shared = Object.fromEntries((v || []).filter((x) => !x.org_id).map((x) => [x.name, x.video_url]));
+        setSharedVideos(shared);
+        setVideos({ ...shared, ...Object.fromEntries((v || []).filter((x) => x.org_id).map((x) => [x.name, x.video_url])) });
         setExercises(e || []);
         setSteps(s || []);
         setProgress(p || []);
@@ -12583,7 +12592,12 @@ function CumulativeMenuPanel({ player, protocol, readOnly, onChanged }) {
           exercise={e}
           videoUrl={videos[e.name] || null}
           canEdit={!readOnly}
-          onSaved={(name, url) => setVideos((prev) => ({ ...prev, [name]: url }))}
+          onSaved={(name, url) => {
+            // 慶應の指導者は共通の動画を変える。ほかの組織は自分の組織の分だけで、空にすると共通の動画に戻る
+            const isShared = e.org_id === VIDEO_MASTER_ORG;
+            if (isShared) setSharedVideos((prev) => ({ ...prev, [name]: url }));
+            setVideos((prev) => ({ ...prev, [name]: url || (isShared ? null : sharedVideos[name] || null) }));
+          }}
         />
 
         {exSteps.length > 0 && (
