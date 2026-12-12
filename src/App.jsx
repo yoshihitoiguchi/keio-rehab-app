@@ -307,7 +307,7 @@ function errText(err) {
 
 // 画面右上に表示するビルド識別子。
 // デプロイが反映されているかを一目で確認するためのもの。
-const APP_BUILD = "v15.43";
+const APP_BUILD = "v15.44";
 
 // ==================================================================
 // ログイン状態をこの端末に保存する（ホーム画面アプリ用）
@@ -8038,7 +8038,7 @@ function PlayerRegisterForm({ orgId, masterProtocols, setPlayerDirectory, setMyP
                 </option>
               ))}
             </select>
-            <p className="text-[10px] text-slate-500 mt-2">{JISS_GRADES.map((g) => g.note).join("／")}</p>
+            <p className="text-[10px] text-slate-500 mt-2">{JISS_NOTES.join("／")}</p>
           </div>
         )}
 
@@ -11433,13 +11433,20 @@ const HAMSTRING_LOCATIONS = [
   { value: "proximal", label: "近位" },
   { value: "mid_distal", label: "中間位〜遠位" },
 ];
-// JISS 分類（筋損傷の MRI 分類。I型＝出血型、II型＝筋腱移行部損傷型、III型＝腱付着部損傷型）
+// JISS 分類（筋損傷の MRI 分類）：部位（I型＝筋線維部、II型＝筋腱移行部（腱膜）、III型＝筋腱付着部）×
+//   腱膜・腱の損傷の度（1度＝輪郭が保たれる軽い損傷、2度＝部分断裂、3度＝完全断裂）。I型には度を付けない（v50。作者の指摘 2026-12-12）
 const JISS_GRADES = [
-  { value: "I", label: "I型", note: "I型：出血（筋腱移行部の損傷なし）" },
-  { value: "II", label: "II型", note: "II型：筋腱移行部" },
-  { value: "III", label: "III型", note: "III型：腱付着部" },
+  { value: "I", label: "I型" },
+  { value: "II-1", label: "II型 1度" },
+  { value: "II-2", label: "II型 2度" },
+  { value: "II-3", label: "II型 3度" },
+  { value: "III-1", label: "III型 1度" },
+  { value: "III-2", label: "III型 2度" },
+  { value: "III-3", label: "III型 3度" },
 ];
-const JISS_LABELS = Object.fromEntries(JISS_GRADES.map((g) => [g.value, g.label]));
+const JISS_NOTES = ["I型：筋線維部", "II型：筋腱移行部（腱膜）", "III型：筋腱付着部", "1度：軽い損傷", "2度：部分断裂", "3度：完全断裂"];
+// v49 の度なしの値（II / III）も読めるようにしておく
+const JISS_LABELS = { II: "II型", III: "III型", ...Object.fromEntries(JISS_GRADES.map((g) => [g.value, g.label])) };
 const MUSCLE_LABELS = Object.fromEntries(HAMSTRING_MUSCLES.map((m) => [m.value, m.label]));
 const LOCATION_LABELS = Object.fromEntries(HAMSTRING_LOCATIONS.map((l) => [l.value, l.label]));
 
@@ -11598,7 +11605,7 @@ function JissClassificationCard({ player, protocol, readOnly, onSaved }) {
               </option>
             ))}
           </select>
-          <p className="text-[10px] text-slate-400 mt-2">{JISS_GRADES.map((g) => g.note).join("／")}</p>
+          <p className="text-[10px] text-slate-400 mt-2">{JISS_NOTES.join("／")}</p>
           <div className="flex items-center gap-2 mt-3">
             <button
               onClick={handleSave}
