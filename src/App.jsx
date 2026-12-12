@@ -271,15 +271,80 @@ function MediaUploadButton({ playerId, orgId, context, contextId, onUploaded, la
   );
 }
 
+// v52：attachments バケットは非公開。保存してある URL（…/object/public/attachments/パス）から、
+//   ログイン中の利用者の権限（同じ組織の人だけ）で期限つきの URL をもらって表示する
+const ATTACHMENT_PUBLIC_PREFIX = `${SUPABASE_URL}/storage/v1/object/public/${ATTACHMENT_BUCKET}/`;
+const SIGNED_URL_SECONDS = 60 * 60 * 6;
+const signedUrlCache = new Map(); // 保存してある URL → { url, until } または Promise
+function attachmentPath(url) {
+  const text = String(url || "");
+  if (!text.startsWith(ATTACHMENT_PUBLIC_PREFIX)) return null;
+  try {
+    return decodeURI(text.slice(ATTACHMENT_PUBLIC_PREFIX.length).split("?")[0]);
+  } catch {
+    return null;
+  }
+}
+async function signedAttachmentUrl(url) {
+  const path = attachmentPath(url);
+  if (!path) return url;
+  const hit = signedUrlCache.get(url);
+  if (hit && !(hit instanceof Promise) && hit.until > Date.now()) return hit.url;
+  if (hit instanceof Promise) return hit;
+  const job = (async () => {
+    const res = await fetch(`${SUPABASE_URL}/storage/v1/object/sign/${ATTACHMENT_BUCKET}/${encodeURI(path)}`, {
+      method: "POST",
+      headers: await apiHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ expiresIn: SIGNED_URL_SECONDS }),
+    });
+    if (!res.ok) throw new Error("添付を開けませんでした");
+    const body = await res.json();
+    const signed = body?.signedURL || body?.signedUrl;
+    if (!signed) throw new Error("添付を開けませんでした");
+    const full = /^https?:/.test(signed) ? signed : `${SUPABASE_URL}/storage/v1${signed.startsWith("/") ? "" : "/"}${signed}`;
+    signedUrlCache.set(url, { url: full, until: Date.now() + (SIGNED_URL_SECONDS - 600) * 1000 });
+    return full;
+  })();
+  signedUrlCache.set(url, job);
+  try {
+    return await job;
+  } catch (err) {
+    signedUrlCache.delete(url);
+    throw err;
+  }
+}
+function useAttachmentUrl(url) {
+  const needsSign = !!attachmentPath(url);
+  const [state, setState] = useState(() => ({ src: needsSign ? null : url, failed: false }));
+  useEffect(() => {
+    if (!needsSign) {
+      setState({ src: url, failed: false });
+      return undefined;
+    }
+    let active = true;
+    setState({ src: null, failed: false });
+    signedAttachmentUrl(url)
+      .then((u) => active && setState({ src: u, failed: false }))
+      .catch(() => active && setState({ src: null, failed: true }));
+    return () => {
+      active = false;
+    };
+  }, [url, needsSign]);
+  return state;
+}
+
 // 添付のプレビュー（画像はそのまま、動画は再生できる形で出す）
 function AttachmentPreview({ url, kind }) {
+  const { src, failed } = useAttachmentUrl(url);
   if (!url) return null;
+  if (failed) return <p className="text-[11px] text-slate-400 mt-1.5">添付を開けませんでした</p>;
+  if (!src) return <div className="w-full max-w-xs h-24 rounded-lg mt-1.5 bg-slate-100 animate-pulse" aria-label="読み込み中" />;
   if (kind === "video") {
     return (
-      <video src={url} controls playsInline className="w-full max-w-xs rounded-lg mt-1.5 bg-black" />
+      <video src={src} controls playsInline className="w-full max-w-xs rounded-lg mt-1.5 bg-black" />
     );
   }
-  return <img src={url} alt="添付" className="w-full max-w-xs rounded-lg mt-1.5" />;
+  return <img src={src} alt="添付" className="w-full max-w-xs rounded-lg mt-1.5" />;
 }
 
 // 画面に出すリンクは http / https だけにする（javascript: などを埋め込まれても実行させない）
@@ -307,7 +372,7 @@ function errText(err) {
 
 // 画面右上に表示するビルド識別子。
 // デプロイが反映されているかを一目で確認するためのもの。
-const APP_BUILD = "v15.45";
+const APP_BUILD = "v15.46";
 // 種目の動画の「共通の動画」を書き換えられる組織（v51。ほかの組織の指導者が登録した動画は、その組織にだけ出る）
 const VIDEO_MASTER_ORG = "keiotf";
 
@@ -1969,7 +2034,7 @@ function OrgManager({ onBack }) {
       setDone(
         `組織「${row.name}」を追加しました。` +
           (c.protocols
-            ? `プロトコル${c.protocols}件・種目メニュー${c.exercises}件をテンプレートからコピーしました。`
+            ? `プロトコル${c.protocols}件・種目メニュー${c.exercises}件を慶應からコピーしました。`
             : "") +
           "下の招待リンクをメンバーに送ってください。指導者パスワードは指導者にだけ伝えてください。"
       );
@@ -2055,6 +2120,27 @@ function OrgManager({ onBack }) {
     });
     if (!pw || !normalizeOrgPassword(pw)) return;
     setInvite({ name: org.name, link: makeInviteLink(org.id, normalizeOrgPassword(pw)) });
+  };
+
+  // v52：慶應にあって、この組織にまだないプロトコルを追加する（すでにあるプロトコルは書き換えない）
+  const handleImportProtocols = async (org) => {
+    setError(null);
+    setDone(null);
+    const sure = await askConfirm(`「${org.name}」に慶應の新しいプロトコルを取り込みますか？`, {
+      body: "この組織にまだないプロトコルだけを追加します。すでにあるプロトコルは変わりません。",
+      okLabel: "取り込む",
+    });
+    if (!sure) return;
+    try {
+      const r = await sbRpc("admin_import_protocols", { p_id: org.id });
+      setDone(
+        r?.protocols
+          ? `「${org.name}」にプロトコル${r.protocols}件・種目メニュー${r.exercises}件を追加しました。`
+          : `「${org.name}」には、慶應のプロトコルがすべてそろっています。`
+      );
+    } catch (err) {
+      setError(`取り込めませんでした: ${errText(err)}`);
+    }
   };
 
   const handleDelete = async (org) => {
@@ -2249,6 +2335,14 @@ function OrgManager({ onBack }) {
                     >
                       {o.has_coach_password ? "指導者パスワードをリセット" : "指導者パスワードを設定"}
                     </button>
+                    {o.id !== "default" && o.id !== VIDEO_MASTER_ORG && (
+                      <button
+                        onClick={() => handleImportProtocols(o)}
+                        className="text-xs text-slate-600 border border-slate-200 rounded-lg px-2.5 py-2 bg-white"
+                      >
+                        慶應の新しいプロトコルを取り込む
+                      </button>
+                    )}
                     {o.id !== "default" && (
                       <button
                         onClick={() => handleDelete(o)}

@@ -52,8 +52,9 @@ const DISCLAIMER_SYMPTOM = "しびれ、安静時や夜間の痛み、練習中�
 （作者の指示 2026-11-01。アプリを他のチーム・海外にも広げるため）。
 - プロトコルの中身（PHASE・条件・種目）は作者（医師）とコーチが決める。**Claude が医学的な内容を推測で作らない。** 出典か作者の文面をもらってから入れる。
 - 指導者の「プロトコル」タブで追加でき、新しい組織には `default` の内容がコピーされる（v20）。
-- **慶應以外の組織**（作者の依頼 2026-12-12。外部のサッカーチームなど）：管理者画面（`/#admin`）の「組織の追加」で作る。`default` のプロトコル・種目・ステップは `keiotf` と同じ中身（2026-12-12 に DB で確認）。
-  プロトコルの変更は**組織ごと**なので、慶應の内容を直したら、これから作る組織にも入れたいときは `default` にも同じ変更を入れる（既に作った組織には自動では届かない）。
+- **慶應以外の組織**（作者の依頼 2026-12-12。外部のサッカーチームなど）：管理者画面（`/#admin`）の「組織の追加」で作る。
+  v52 から、新しい組織には **`keiotf`（慶應）の**プロトコル・種目・ステップがコピーされる（`resprint_template_org()`。keiotf がなければ `default`）。ID は慶應の接頭辞を外した `新しい組織-proto-…`。
+  プロトコルの変更は**組織ごと**。慶應にあとから足したプロトコルは、管理者画面の各組織の「慶應の新しいプロトコルを取り込む」（`admin_import_protocols`）で追加できる（その組織にないものだけ。すでにあるプロトコルは書き換えない）。
 - 分類（BAMIC・損傷筋・部位）はハムストリング専用（`classificationScheme === "hamstring"`）。他のケガで分類が要るときは、そのケガ用の分類を別に用意する。
 - **短内転筋肉離れ**（v49・v15.43。作者の依頼 2026-12-12）：中身はハムストリング肉離れのプロトコルをそのままコピーした別のプロトコル（`…proto-adductor-brevis-10`）。
   分類は **JISS 分類**（`classificationScheme === "jiss"`・`players.jiss_grade`）。部位（I型＝筋線維部、II型＝筋腱移行部（腱膜）、III型＝筋腱付着部）× 度（1度＝軽い損傷、2度＝部分断裂、3度＝完全断裂。I型には付けない）。
@@ -103,7 +104,7 @@ const STOP_CRITERIA = [
 |---|---|
 | フロント | React 18 + Vite 5 + Tailwind 3 + lucide-react |
 | DB | Supabase (PostgREST)。**`@supabase/supabase-js` は使わず生の `fetch`** |
-| ストレージ | Supabase Storage REST API（`attachments` バケット） |
+| ストレージ | Supabase Storage REST API（`attachments` バケット。v52 から非公開。表示は `AttachmentPreview` → `useAttachmentUrl` が期限つきの URL をもらう。添付を出すときは必ず `AttachmentPreview` を通す） |
 | ホスティング | Vercel |
 | PWA | `public/manifest.json` + `public/sw.js`（network-first） |
 
@@ -298,6 +299,7 @@ GitHub Actions の **「本番DBに反映」**（`.github/workflows/db-apply.yml
 | v20_org_template | **適用済み（2026-09-28）** | 新しい組織に `default` のプロトコル・種目・段階・Phase別メニューを自動コピー。`phase_menus` の Phase 上限を 5→20 |
 | v45_phase_advance_notice | **未適用（2026-12-05 に確認。作者の判断で当面は適用しない）** | 選手が次の PHASE に進んだら（`phase_advances` に行が入ったら）指導者へ「選手が次の PHASE に進みました」を送るトリガー。トリガーの追加だけ。戻し方はファイルの冒頭 |
 | v50_jiss_degree | **適用（2026-12-12）** | `jiss_grade` の制約を度つきの値に付け替え（`I`・`II-1`〜`III-3`、度なしの `II`/`III` も当面受け付ける）。制約だけ。戻し方はファイルの冒頭 |
+| v52_outside_teams | **適用（2026-12-12）** | 写真・動画（`attachments` バケット）を非公開に（アプリは `useAttachmentUrl` で期限つきの URL をもらって出す。保存してある URL は書き換えない）。新しい組織のコピー元を keiotf に（`resprint_template_org`）、`admin_import_protocols`。戻し方はファイルの冒頭 |
 | v51_org_videos | **適用（2026-12-12）** | 慶應以外の組織を作る前に：種目の動画に `org_id` を追加し、共通の動画を書き換えられるのを管理者と `keiotf` だけに。ほかの組織は自分の組織だけの動画。追加と置き換えだけ。戻し方はファイルの冒頭 |
 | v49_adductor_jiss | **適用（2026-12-12）** | `players.jiss_grade`・`injuries.jiss_grade`、各組織の「短内転筋肉離れ」（ハムストリング肉離れのコピー・`classification_scheme='jiss'`）、同じ受傷の関数3つに JISS 分類の一致を追加、`player_return_days` に `jiss_grade` 列。戻し方はファイルの冒頭 |
 | v48_reminder_hour | **適用（2026-12-07）** | `org_condition_settings.reminder_hour`（お知らせの時刻）・`resprint_private.run_report_reminders_at()`。`resprint-report-reminders` を毎時に。追加と関数の置き換えだけ。戻し方はファイルの冒頭 |

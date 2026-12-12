@@ -89,6 +89,7 @@ function respond(st, url, method, body) {
   if (p.startsWith("/auth/v1/")) return {};
   if (p === "/rest/v1/rpc/org_login") return { id: "default", name: "テスト組織" };
   if (p === "/rest/v1/rpc/org_renew") return true;
+  if (p.startsWith("/storage/v1/object/sign/attachments/")) return { signedURL: "/object/sign/attachments/" + p.split("/sign/attachments/")[1] + "?token=t" };
   if (p === "/rest/v1/rpc/coach_check") return { set: true, ok: json?.p_password === "coach" };
   if (p === "/rest/v1/rpc/terms_status") return st.terms ? { version: st.terms.version, body: st.terms.body, accepted: Boolean(st.termsAccepted) } : null;
   if (p === "/rest/v1/rpc/terms_accept") { st.termsAccepted = json.p_version; return true; }

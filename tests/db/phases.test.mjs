@@ -1154,6 +1154,28 @@ ok(!!(await as(U4, "select public.exercise_video_set('keiotf','coach-k-v51','Sha
 ok(one(await as(ADMIN, "select public.exercise_video_set(null, null, 'Share51', '')")) === true
    && (await db.query("select count(*)::int n from exercise_videos where name = 'Share51'")).rows[0].n === 0, "[v51] 管理者は共通の動画を消せる");
 
+// ===== v52：写真・動画を非公開に・新しい組織は慶應からコピー・慶應のプロトコルの取り込み =====
+ok(!(await run("supabase_migration_v52_outside_teams.sql")), "[v52] 適用 1 回目");
+ok(!(await run("supabase_migration_v52_outside_teams.sql")), "[v52] 適用 2 回目（冪等）");
+ok((await db.query("select public from storage.buckets where id = 'attachments'")).rows[0].public === false, "[v52] 写真・動画のバケットは非公開");
+ok((await db.query("select public.resprint_template_org() v")).rows[0].v === "keiotf", "[v52] コピー元は keiotf");
+await db.exec(`insert into protocols (id, org_id, name) values ('keiotf-proto-only52', 'keiotf', '慶應だけのプロトコル') on conflict do nothing;
+  insert into exercises (org_id, protocol_id, name) values ('keiotf', 'keiotf-proto-only52', '種目52');`);
+const c52 = one(await as(ADMIN, "select public.admin_create_org('soc52','サッカー52','soc52-pass1','soc52-coach')"));
+const ids52 = (await db.query("select id from protocols where org_id = 'soc52' order by id")).rows.map((r) => r.id);
+const keio52 = (await db.query("select regexp_replace(id, '^keiotf-', 'soc52-') id from protocols where org_id = 'keiotf' order by 1")).rows.map((r) => r.id);
+ok(c52?.id === "soc52" && JSON.stringify(ids52) === JSON.stringify(keio52) && !ids52.some((x) => x.includes("keiotf")), "[v52] 新しい組織には慶應のプロトコルが、慶應の接頭辞なしの ID でコピーされる " + JSON.stringify(ids52));
+ok((await db.query("select count(*)::int n from exercises where protocol_id = 'soc52-proto-only52' and org_id = 'soc52'")).rows[0].n === 1, "[v52] 種目もコピーされる");
+await db.exec("insert into protocols (id, org_id, name) values ('keiotf-proto-later52', 'keiotf', 'あとから足したプロトコル') on conflict do nothing; update protocols set name = 'サッカー側で直した名前' where id = 'soc52-proto-only52'");
+ok(!!(await as(U4, "select public.admin_import_protocols('soc52')")).error, "[v52] 管理者でなければ取り込めない");
+const imp52 = one(await as(ADMIN, "select public.admin_import_protocols('soc52')"));
+ok(imp52?.protocols === 1 && (await db.query("select count(*)::int n from protocols where id = 'soc52-proto-later52'")).rows[0].n === 1, "[v52] 慶應にあとから足したプロトコルだけを取り込む " + JSON.stringify(imp52));
+ok((await db.query("select name from protocols where id = 'soc52-proto-only52'")).rows[0].name === "サッカー側で直した名前", "[v52] すでにあるプロトコルは書き換えない");
+ok(!!(await as(ADMIN, "select public.admin_import_protocols('keiotf')")).error && !!(await as(ADMIN, "select public.admin_import_protocols('default')")).error, "[v52] 慶應・default には取り込めない");
+await db.query("select public.resprint_clone_template('default','comm-a')");
+ok((await db.query("select (public.resprint_clone_template('default','comm-a'))->>'protocols' as n")).rows[0].n === "0"
+   && (await db.query("select count(*)::int n from protocols where org_id = 'comm-a' and id not like 'comm-a-%'")).rows[0].n === 0, "[v52] default からのコピーは今までと同じ ID（2回目は重複しない）");
+
 // ===== ④ finalize =====
 ok(!(await run("supabase_migration_v17_finalize.sql")), "[④] v17_finalize の実行 1 回目");
 ok(!(await run("supabase_migration_v17_finalize.sql")), "[④] v17_finalize の実行 2 回目（冪等）");
