@@ -52,6 +52,8 @@ const DISCLAIMER_SYMPTOM = "しびれ、安静時や夜間の痛み、練習中�
 （作者の指示 2026-11-01。アプリを他のチーム・海外にも広げるため）。
 - プロトコルの中身（PHASE・条件・種目）は作者（医師）とコーチが決める。**Claude が医学的な内容を推測で作らない。** 出典か作者の文面をもらってから入れる。
 - 指導者の「プロトコル」タブで追加でき、新しい組織には `default` の内容がコピーされる（v20）。
+- **慶應以外の組織**（作者の依頼 2026-12-12。外部のサッカーチームなど）：管理者画面（`/#admin`）の「組織の追加」で作る。`default` のプロトコル・種目・ステップは `keiotf` と同じ中身（2026-12-12 に DB で確認）。
+  プロトコルの変更は**組織ごと**なので、慶應の内容を直したら、これから作る組織にも入れたいときは `default` にも同じ変更を入れる（既に作った組織には自動では届かない）。
 - 分類（BAMIC・損傷筋・部位）はハムストリング専用（`classificationScheme === "hamstring"`）。他のケガで分類が要るときは、そのケガ用の分類を別に用意する。
 - **短内転筋肉離れ**（v49・v15.43。作者の依頼 2026-12-12）：中身はハムストリング肉離れのプロトコルをそのままコピーした別のプロトコル（`…proto-adductor-brevis-10`）。
   分類は **JISS 分類**（`classificationScheme === "jiss"`・`players.jiss_grade`）。部位（I型＝筋線維部、II型＝筋腱移行部（腱膜）、III型＝筋腱付着部）× 度（1度＝軽い損傷、2度＝部分断裂、3度＝完全断裂。I型には付けない）。
@@ -187,7 +189,7 @@ Claude.ai のプレビュー環境が相対import（`./supabaseClient.js` など
 | `media_attachments` | 写真・動画。`expires_at` は90日 |
 | `staff_notes` | 指導者どうしの申し送りメモ（選手ごと。選手の画面には出さない。ただし組織の中の仕切りは画面だけなので、API を直接使えば同じ組織の人は読める）（v30） |
 | `exercise_logs` | 「今日やった種目」の記録（選手・種目・日付で1件）（v30） |
-| `exercise_videos` | 種目の動画の URL（種目名で1件。**全組織で共通**。読むのはログイン中の誰でも、書くのは `exercise_video_set()` だけ）（v33） |
+| `exercise_videos` | 種目の動画の URL。`org_id` が空の行＝**全組織で共通**の動画（種目名で1件）、`org_id` が入った行＝その組織だけの動画（共通の動画より優先）。読めるのは共通の動画と自分の組織の動画。書くのは `exercise_video_set()` だけで、**共通の動画を変えられるのは管理者と `keiotf`（慶應）の指導者だけ**。ほかの組織の指導者は自分の組織の分だけ（空にすると共通の動画に戻る）（v33・v51。画面側は `VIDEO_MASTER_ORG`） |
 | `report_comments` | 日報の本音へのコメント・返信（日報1件ごと。`sender` が staff / player、指導者は `author_role` と `author_name` つき。書き換え不可・削除は可）（v35） |
 | `report_reactions` | 日報へのリアクション（日報1件ごと。指導者が立場 `author_role` ごとに `kind`＝seen 確認しました／good いいね／cheer がんばろう を付ける。同じ立場・種類は1件、もう一度押すと削除。表がない DB ではリアクションを出さない）（v39）。選手の日報タブ「これまでの日報」は、返事がなくても自分の日報をすべて見返せる（v15.26）。指導者の「選手」タブの一番上「まだ返事していない日報」は、送信から24時間以内の日報のうち（v15.34 で7日→24時間。作者の指示）、リアクションも指導者のコメントもまだないもの（デモの選手・復帰者リストの選手は除く。押すとその日報を開く。`UnrepliedReports`。DB の変更なし）（v15.33）。痛みが前の日報から3以上上がった日報には、指導者の画面（まだ返事していない日報・選手一覧・本日の日報・本音とコメント）に赤い印「痛み 6（+3）」を付ける（`painJumpOf`・`PainJumpBadge`。幅は中止の基準「前日から3以上」と同じ。事実を示すだけ。選手の画面には出さない。v15.35） |
 | `player_reinjuries` | 再受傷の記録（1回ごとに1行。再受傷日・記録時の PHASE・記録時の復帰日・再開した PHASE・メモ）。いちばん新しい再受傷日は `players.reinjury_date`。面談の目安（14日）はこの日から数え直す（`episodeStartDate`）（v36） |
@@ -296,6 +298,7 @@ GitHub Actions の **「本番DBに反映」**（`.github/workflows/db-apply.yml
 | v20_org_template | **適用済み（2026-09-28）** | 新しい組織に `default` のプロトコル・種目・段階・Phase別メニューを自動コピー。`phase_menus` の Phase 上限を 5→20 |
 | v45_phase_advance_notice | **未適用（2026-12-05 に確認。作者の判断で当面は適用しない）** | 選手が次の PHASE に進んだら（`phase_advances` に行が入ったら）指導者へ「選手が次の PHASE に進みました」を送るトリガー。トリガーの追加だけ。戻し方はファイルの冒頭 |
 | v50_jiss_degree | **適用（2026-12-12）** | `jiss_grade` の制約を度つきの値に付け替え（`I`・`II-1`〜`III-3`、度なしの `II`/`III` も当面受け付ける）。制約だけ。戻し方はファイルの冒頭 |
+| v51_org_videos | **適用（2026-12-12）** | 慶應以外の組織を作る前に：種目の動画に `org_id` を追加し、共通の動画を書き換えられるのを管理者と `keiotf` だけに。ほかの組織は自分の組織だけの動画。追加と置き換えだけ。戻し方はファイルの冒頭 |
 | v49_adductor_jiss | **適用（2026-12-12）** | `players.jiss_grade`・`injuries.jiss_grade`、各組織の「短内転筋肉離れ」（ハムストリング肉離れのコピー・`classification_scheme='jiss'`）、同じ受傷の関数3つに JISS 分類の一致を追加、`player_return_days` に `jiss_grade` 列。戻し方はファイルの冒頭 |
 | v48_reminder_hour | **適用（2026-12-07）** | `org_condition_settings.reminder_hour`（お知らせの時刻）・`resprint_private.run_report_reminders_at()`。`resprint-report-reminders` を毎時に。追加と関数の置き換えだけ。戻し方はファイルの冒頭 |
 | v47_condition | **適用（2026-12-05）** | `injuries`（怪我ごとの記録。`players` の受傷関係の列はトリガーでいまの怪我に写す）・`players.current_injury_id`・各記録表の `injury_id`・日報の列（体調・睡眠時間・練習時間・きつさ・スタンプ・入力した人）・`report_pain_sites`・`org_condition_settings`・`condition_alerts`（基準に当たった日報。指導者へ通知）・`injury_start()`。追加だけ。戻し方はファイルの冒頭 |
