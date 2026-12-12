@@ -1084,6 +1084,34 @@ ok(!!(await as(U4, "select resprint_private.run_report_reminders()")).error, "[v
 await db.query("update players set completed_at = $1, is_demo = $2 where id = 'p-b1'", [pb1v48.completed_at, pb1v48.is_demo]);
 await db.exec("update org_condition_settings set reminder_hour = 20; delete from net.calls; delete from resprint_private.reminder_log");
 
+// ===== v49：短内転筋肉離れ（ハムストリング肉離れのコピー・JISS 分類） =====
+const ex49 = (await db.query("select count(*)::int n from exercises where protocol_id = 'comm-b-proto-hamstring-10'")).rows[0].n;
+ok(!(await run("supabase_migration_v49_adductor_jiss.sql")), "[v49] 適用 1 回目");
+ok(!(await run("supabase_migration_v49_adductor_jiss.sql")), "[v49] 適用 2 回目（冪等）");
+const pr49 = (await db.query("select id, name, classification_scheme, phases::text = (select phases::text from protocols where id = 'comm-b-proto-hamstring-10') same from protocols where id = 'comm-b-proto-adductor-brevis-10'")).rows[0];
+ok(pr49?.name === "短内転筋肉離れ" && pr49.classification_scheme === "jiss" && pr49.same, "[v49] 短内転筋肉離れのプロトコルができ、PHASE と条件はハムストリングと同じ " + JSON.stringify(pr49));
+ok((await db.query("select count(*)::int n from exercises where protocol_id = 'comm-b-proto-adductor-brevis-10'")).rows[0].n === ex49 && ex49 > 0,
+   "[v49] 種目もコピーされる（2回流しても増えない） " + ex49);
+ok((await db.query("select count(*)::int n from protocols where name = '短内転筋肉離れ' and org_id = 'comm-b'")).rows[0].n === 1, "[v49] 組織ごとに1つだけ");
+ok(!!(await run2("update players set jiss_grade = 'IV' where id = (select id from players limit 1)")), "[v49] JISS 分類は I・II・III だけ");
+const nph49 = (await db.query("select jsonb_array_length(phases::jsonb) n from protocols where id = 'comm-b-proto-adductor-brevis-10'")).rows[0].n;
+await db.exec(`insert into players (id, org_id, name, pin, protocol_id, jiss_grade, injury_date) values
+    ('p49-me', 'comm-b', '本人', '0000', 'comm-b-proto-adductor-brevis-10', 'II', '2026-11-01'),
+    ('p49-a',  'comm-b', '先輩', '0000', 'comm-b-proto-adductor-brevis-10', 'II', '2026-09-01'),
+    ('p49-g',  'comm-b', '別分類', '0000', 'comm-b-proto-adductor-brevis-10', 'I', '2026-09-01'),
+    ('p49-h',  'comm-b', 'ハム', '0000', 'comm-b-proto-hamstring-10', null, '2026-09-01');
+  insert into phase_history (player_id, protocol_id, phase_number, entered_at) values
+    ('p49-a', 'comm-b-proto-adductor-brevis-10', ${nph49}, '2026-09-21 01:00+00'),
+    ('p49-g', 'comm-b-proto-adductor-brevis-10', ${nph49}, '2026-09-11 01:00+00'),
+    ('p49-h', 'comm-b-proto-hamstring-10', ${nph49}, '2026-09-05 01:00+00');`);
+const r49 = (await as(U6, "select * from public.same_injury_return_days('p49-me')")).rows?.[0];
+ok(r49?.sample_size === 1 && Number(r49.avg_days) === 20, "[v49] 復帰の目安は同じ病名・同じ JISS 分類の選手だけ（別分類・ハムストリングは含めない） " + JSON.stringify(r49));
+ok((await db.query("select jiss_grade from injuries where player_id = 'p49-me'")).rows[0]?.jiss_grade === "II", "[v49] いまの怪我にも JISS 分類が写る");
+await db.exec("update players set jiss_grade = 'III' where id = 'p49-me'");
+ok((await db.query("select jiss_grade from injuries where player_id = 'p49-me'")).rows[0]?.jiss_grade === "III", "[v49] 分類を変えると、いまの怪我も変わる");
+ok((await as(U6, "select * from public.same_injury_return_days('p49-me')")).rows?.length === 0, "[v49] 同じ分類の選手がいなければ0件");
+await db.exec("delete from players where id like 'p49-%'");
+
 // ===== ④ finalize =====
 ok(!(await run("supabase_migration_v17_finalize.sql")), "[④] v17_finalize の実行 1 回目");
 ok(!(await run("supabase_migration_v17_finalize.sql")), "[④] v17_finalize の実行 2 回目（冪等）");

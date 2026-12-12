@@ -307,7 +307,7 @@ function errText(err) {
 
 // 画面右上に表示するビルド識別子。
 // デプロイが反映されているかを一目で確認するためのもの。
-const APP_BUILD = "v15.42";
+const APP_BUILD = "v15.43";
 
 // ==================================================================
 // ログイン状態をこの端末に保存する（ホーム画面アプリ用）
@@ -686,6 +686,8 @@ function normalizePlayer(row) {
     isDemo: row.is_demo === undefined ? null : Boolean(row.is_demo),
     imagingFindings: row.imaging_findings || "",
     bamicGrade: row.bamic_grade || null,
+    // JISS 分類（v49。短内転筋肉離れなど classificationScheme === "jiss" のプロトコル）
+    jissGrade: row.jiss_grade || null,
     hamstringMuscle: row.hamstring_muscle || null,
     hamstringLocation: row.hamstring_location || null,
     bodyWeightKg: row.body_weight_kg ?? null,
@@ -1022,6 +1024,16 @@ function isAlert(player) {
   return Boolean(player.sos);
 }
 // 分類バリアントの短縮ラベル（例：BAMIC 2b / 大腿二頭筋 / 近位）
+// JISS 分類（v49。作者の依頼 2026-12-12：短内転筋肉離れは BAMIC ではなく JISS 分類）
+function jissLabel(player) {
+  return player?.jissGrade ? `JISS ${JISS_LABELS[player.jissGrade] ?? player.jissGrade}` : null;
+}
+// プロトコルの分類の分岐に応じて、その選手の分類がそろっているか（そろわない間は同じ受傷の比較を出さない）
+function classificationReady(player, protocol) {
+  if (protocol?.classificationScheme === "hamstring") return Boolean(classificationLabel(player));
+  if (protocol?.classificationScheme === "jiss") return Boolean(player?.jissGrade);
+  return true;
+}
 function classificationLabel(player) {
   if (!player?.bamicGrade || !player?.hamstringMuscle || !player?.hamstringLocation) return null;
   const m = { semimembranosus: "半膜様筋", semitendinosus: "半腱様筋", biceps_femoris: "大腿二頭筋" };
@@ -1125,11 +1137,11 @@ function returnDaysOf(player, protocol) {
   const days = dayDiff(base, at);
   return days >= 0 ? days : null;
 }
-// 同じ受傷（同じプロトコル・BAMIC分類・損傷筋・部位がすべて一致）のほかの選手の復帰日数の平均。
+// 同じ受傷（同じプロトコル・BAMIC分類・損傷筋・部位、JISS 分類がすべて一致）のほかの選手の復帰日数の平均。
 // 本人・デモの選手は数えない（一覧から削除した選手は読み込まれない）。指導者が読み込んでいる同じ組織の選手から計算する。
 function computeAvgRecoveryFromPlayers(players, player, protocol) {
   if (!protocol || !player) return null;
-  if (protocol.classificationScheme === "hamstring" && !classificationLabel(player)) return null;
+  if (!classificationReady(player, protocol)) return null;
   const days = players
     .filter(
       (p) =>
@@ -1137,6 +1149,7 @@ function computeAvgRecoveryFromPlayers(players, player, protocol) {
         !p.isDemo &&
         p.protocolId === player.protocolId &&
         (p.bamicGrade || null) === (player.bamicGrade || null) &&
+        (p.jissGrade || null) === (player.jissGrade || null) &&
         (p.hamstringMuscle || null) === (player.hamstringMuscle || null) &&
         (p.hamstringLocation || null) === (player.hamstringLocation || null)
     )
@@ -4528,6 +4541,7 @@ function ProtocolManagement({ orgId, masterProtocols, setMasterProtocols }) {
             >
               <option value="">なし</option>
               <option value="hamstring">ハムストリング（BAMIC × 損傷筋 × 部位）</option>
+              <option value="jiss">JISS分類（I型・II型・III型）</option>
             </select>
           </div>
 
@@ -4651,7 +4665,7 @@ function ProtocolCard({ protocol, onDelete, onSaveVideo, onSaveScheme, onSaveCon
             <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-600">
               全 {protocol.phaseCount} 段階
             </span>
-            {protocol.classificationScheme === "hamstring" && (
+            {(protocol.classificationScheme === "hamstring" || protocol.classificationScheme === "jiss") && (
               <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-blue-100 text-blue-700">
                 分類分岐あり
               </span>
@@ -4764,6 +4778,7 @@ function ProtocolCard({ protocol, onDelete, onSaveVideo, onSaveScheme, onSaveCon
         >
           <option value="">なし</option>
           <option value="hamstring">ハムストリング（BAMIC × 損傷筋 × 部位）</option>
+          <option value="jiss">JISS分類（I型・II型・III型）</option>
         </select>
       </div>
 
@@ -5394,8 +5409,8 @@ function PlayerManagement({ orgId, masterProtocols, coachPlayers, setCoachPlayer
                         PHASE {p.currentPhase}/{phaseCountOf(protocolOf(p))}
                       </span>
                     </p>
-                    {classificationLabel(p) && (
-                      <p className="text-[10px] text-blue-600 mt-0.5">{classificationLabel(p)}</p>
+                    {(classificationLabel(p) || jissLabel(p)) && (
+                      <p className="text-[10px] text-blue-600 mt-0.5">{classificationLabel(p) || jissLabel(p)}</p>
                     )}
                     {p.supportStatus && p.supportStatus !== "unresolved" && (
                       <p
@@ -6202,6 +6217,14 @@ function PlayerDetailPanel({
 
           <HamstringClassificationCard
             orgId={orgId}
+            player={player}
+            protocol={protocol}
+            onSaved={(patch) =>
+              setCoachPlayers((prev) => prev.map((p) => (p.id === player.id ? { ...p, ...patch } : p)))
+            }
+          />
+
+          <JissClassificationCard
             player={player}
             protocol={protocol}
             onSaved={(patch) =>
@@ -7837,17 +7860,20 @@ function PlayerRegisterForm({ orgId, masterProtocols, setPlayerDirectory, setMyP
   const [bamic, setBamic] = useState("");
   const [muscle, setMuscle] = useState("");
   const [location, setLocation] = useState("");
+  const [jiss, setJiss] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
 
   const selectedProtocol = masterProtocols.find((p) => p.id === protocolId) ?? null;
   const needsHamstring = selectedProtocol?.classificationScheme === "hamstring";
+  const needsJiss = selectedProtocol?.classificationScheme === "jiss";
 
   // プロトコルを変えたら分類をリセット（前の選択が残らないように）
   useEffect(() => {
     setBamic("");
     setMuscle("");
     setLocation("");
+    setJiss("");
   }, [protocolId]);
 
   const noInjury = protocolId === "none";
@@ -7887,6 +7913,8 @@ function PlayerRegisterForm({ orgId, masterProtocols, setPlayerDirectory, setMyP
       hamstring_location: needsHamstring ? location : null,
       pin,
     };
+    // JISS 分類（v49）。列がない DB に送らないよう、選んだときだけ入れる
+    if (needsJiss && jiss) payload.jiss_grade = jiss;
     setSaving(true);
     setError(null);
     try {
@@ -7988,6 +8016,29 @@ function PlayerRegisterForm({ orgId, masterProtocols, setPlayerDirectory, setMyP
             <p className="text-[10px] text-slate-500 mt-2">
               {BAMIC_NOTES.a}／{BAMIC_NOTES.b}／{BAMIC_NOTES.c}
             </p>
+          </div>
+        )}
+
+        {needsJiss && (
+          <div className="border border-blue-200 bg-blue-50 rounded-lg p-3 mb-4">
+            <p className="text-xs font-bold text-blue-700 mb-1">損傷の分類</p>
+            <p className="text-[10px] text-blue-600 mb-2">
+              わかる範囲で。あとで指導者が入力できます。
+            </p>
+            <label className="text-[10px] text-slate-600">JISS分類</label>
+            <select
+              value={jiss}
+              onChange={(e) => setJiss(e.target.value)}
+              className="w-full border border-slate-300 rounded-lg px-2 py-1.5 text-sm mt-0.5 bg-white"
+            >
+              <option value="">選択してください</option>
+              {JISS_GRADES.map((g) => (
+                <option key={g.value} value={g.value}>
+                  {g.label}
+                </option>
+              ))}
+            </select>
+            <p className="text-[10px] text-slate-500 mt-2">{JISS_GRADES.map((g) => g.note).join("／")}</p>
           </div>
         )}
 
@@ -8363,7 +8414,7 @@ function InjuryDateCard({ orgId, player, protocol, setMyPlayer }) {
     return () => {
       active = false;
     };
-  }, [protocol?.id, orgId, player.id, player.bamicGrade, player.hamstringMuscle, player.hamstringLocation]);
+  }, [protocol?.id, orgId, player.id, player.bamicGrade, player.jissGrade, player.hamstringMuscle, player.hamstringLocation]);
 
   const handleSave = async () => {
     setSaving(true);
@@ -8409,7 +8460,7 @@ function InjuryDateCard({ orgId, player, protocol, setMyPlayer }) {
         <p className="text-xs text-blue-600 mt-2 flex items-start gap-1">
           <TrendingUp size={14} className="shrink-0 mt-0.5" />
           {avg.sample_size < 3 && "（件数が少ないため参考値）"}
-          同じ受傷{classificationLabel(player) ? `（${classificationLabel(player)}）` : ""}の{avg.sample_size}人が PHASE {phaseCountOf(protocol)} に入るまでの平均は、受傷から約
+          同じ受傷{(classificationLabel(player) || jissLabel(player)) ? `（${classificationLabel(player) || jissLabel(player)}）` : ""}の{avg.sample_size}人が PHASE {phaseCountOf(protocol)} に入るまでの平均は、受傷から約
           {Math.round((Number(avg.avg_days) / 7) * 10) / 10}週間（{Number(avg.avg_days)}日・{avg.min_days}〜{avg.max_days}日）でした。
         </p>
       ) : (
@@ -8464,9 +8515,8 @@ function SameInjuryPhaseComparison({ player, protocol }) {
   const [ownChecks, setOwnChecks] = useState([]);
   const [open, setOpen] = useState(null); // 開いている PHASE
 
-  const isHamstring = protocol?.classificationScheme === "hamstring";
-  const classLabel = classificationLabel(player);
-  const ready = Boolean(protocol) && (!isHamstring || Boolean(classLabel));
+  const classLabel = classificationLabel(player) || jissLabel(player);
+  const ready = Boolean(protocol) && classificationReady(player, protocol);
 
   useEffect(() => {
     let active = true;
@@ -8490,7 +8540,7 @@ function SameInjuryPhaseComparison({ player, protocol }) {
     return () => {
       active = false;
     };
-  }, [player.id, ready, player.bamicGrade, player.hamstringMuscle, player.hamstringLocation, player.protocolId]);
+  }, [player.id, ready, player.bamicGrade, player.jissGrade, player.hamstringMuscle, player.hamstringLocation, player.protocolId]);
 
   if (!ready || !rows || rows.length === 0) return null;
 
@@ -8636,7 +8686,7 @@ function RemainingToReturn({ player, protocol }) {
     return () => {
       active = false;
     };
-  }, [player.id, player.currentPhase, protocol?.id, atLast, player.bamicGrade, player.hamstringMuscle, player.hamstringLocation]);
+  }, [player.id, player.currentPhase, protocol?.id, atLast, player.bamicGrade, player.jissGrade, player.hamstringMuscle, player.hamstringLocation]);
 
   if (atLast) return <p className="text-2xl font-extrabold text-slate-800 mb-1">PHASE {last} に到達しています</p>;
   if (stat === undefined) return <p className="text-sm text-slate-400 mb-1">読み込み中...</p>;
@@ -8659,7 +8709,7 @@ function RemainingToReturn({ player, protocol }) {
         {rest >= 14 && <span className="text-sm font-bold text-slate-500 ml-1">（約{Math.round(rest / 7)}週間）</span>}
       </p>
       <p className="text-[11px] text-slate-500 mb-1">
-        同じ受傷{classificationLabel(player) ? `（${classificationLabel(player)}）` : ""}の{stat.sample_size}人は、PHASE{" "}
+        同じ受傷{(classificationLabel(player) || jissLabel(player)) ? `（${classificationLabel(player) || jissLabel(player)}）` : ""}の{stat.sample_size}人は、PHASE{" "}
         {player.currentPhase} から PHASE {last} まで平均 {avg}日（{stat.min_days}〜{stat.max_days}日）
         {stat.sample_size < 3 ? "・件数が少ないため参考値" : ""}
       </p>
@@ -9659,6 +9709,8 @@ function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, 
               <SameInjuryPhaseComparison player={player} protocol={protocol} />
 
               <HamstringClassificationCard orgId={orgId} player={player} protocol={protocol} readOnly />
+
+              <JissClassificationCard player={player} protocol={protocol} readOnly />
             </>
           )}
 
@@ -10453,11 +10505,12 @@ function buildExports(players, protocols, anonymous) {
   return {
     players: {
       file: "選手一覧.csv",
-      header: ["選手", "プロトコル", "PHASE", "受傷日", "復帰日", "受傷から最後の PHASE までの日数", "BAMIC", "損傷筋", "部位"],
+      header: ["選手", "プロトコル", "PHASE", "受傷日", "復帰日", "受傷から最後の PHASE までの日数", "BAMIC", "損傷筋", "部位", "JISS分類"],
       rows: players.map((p, i) => [
         nameOf(p, i), protoOf(p), p.currentPhase, p.injuryDate || "", dateOnly(p.completedAt),
         returnDaysOf(p, protocols.find((m) => m.id === p.protocolId)) ?? "", p.bamicGrade || "",
         MUSCLE_LABELS[p.hamstringMuscle] || p.hamstringMuscle || "", LOCATION_LABELS[p.hamstringLocation] || p.hamstringLocation || "",
+        JISS_LABELS[p.jissGrade] || p.jissGrade || "",
       ]),
     },
     reports: {
@@ -11380,6 +11433,13 @@ const HAMSTRING_LOCATIONS = [
   { value: "proximal", label: "近位" },
   { value: "mid_distal", label: "中間位〜遠位" },
 ];
+// JISS 分類（筋損傷の MRI 分類。I型＝出血型、II型＝筋腱移行部損傷型、III型＝腱付着部損傷型）
+const JISS_GRADES = [
+  { value: "I", label: "I型", note: "I型：出血（筋腱移行部の損傷なし）" },
+  { value: "II", label: "II型", note: "II型：筋腱移行部" },
+  { value: "III", label: "III型", note: "III型：腱付着部" },
+];
+const JISS_LABELS = Object.fromEntries(JISS_GRADES.map((g) => [g.value, g.label]));
 const MUSCLE_LABELS = Object.fromEntries(HAMSTRING_MUSCLES.map((m) => [m.value, m.label]));
 const LOCATION_LABELS = Object.fromEntries(HAMSTRING_LOCATIONS.map((l) => [l.value, l.label]));
 
@@ -11489,6 +11549,73 @@ function AthleteMetricsCard({ player, onSaved }) {
 }
 
 // ============================================================
+// JISS 分類（v49。短内転筋肉離れなど classificationScheme === "jiss" のプロトコル）
+//   同じ病名（プロトコル）・同じ JISS 分類の選手とだけ比べる（DB の same_injury_* 関数）
+// ============================================================
+function JissClassificationCard({ player, protocol, readOnly, onSaved }) {
+  const [grade, setGrade] = useState(player.jissGrade ?? "");
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  useEffect(() => {
+    setGrade(player.jissGrade ?? "");
+  }, [player.id, player.jissGrade]);
+
+  if (protocol?.classificationScheme !== "jiss") return null;
+
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      await sbUpdate("players", player.id, { jiss_grade: grade || null });
+      onSaved?.({ jissGrade: grade || null });
+      setSaved(true);
+      setTimeout(() => setSaved(false), 2000);
+    } catch (err) {
+      showMessage("保存できませんでした", { body: errText(err) });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+      <p className="text-sm font-bold text-slate-700 mb-1 flex items-center gap-1.5">
+        <Activity size={16} className="text-blue-600" /> {protocol.name}の分類
+      </p>
+      {readOnly ? (
+        <p className="text-sm text-slate-700">{jissLabel(player) ?? "未登録（指導者が入力します）"}</p>
+      ) : (
+        <>
+          <label className="text-[10px] text-slate-500">JISS分類</label>
+          <select
+            value={grade}
+            onChange={(e) => setGrade(e.target.value)}
+            className="w-full border border-slate-300 rounded-lg px-2 py-1.5 text-sm mt-0.5 bg-white"
+          >
+            <option value="">未選択</option>
+            {JISS_GRADES.map((g) => (
+              <option key={g.value} value={g.value}>
+                {g.label}
+              </option>
+            ))}
+          </select>
+          <p className="text-[10px] text-slate-400 mt-2">{JISS_GRADES.map((g) => g.note).join("／")}</p>
+          <div className="flex items-center gap-2 mt-3">
+            <button
+              onClick={handleSave}
+              disabled={saving}
+              className="px-4 py-2 rounded-lg bg-slate-800 text-white text-xs font-medium hover:bg-slate-700 disabled:bg-slate-300"
+            >
+              {saving ? "保存中..." : "分類を保存"}
+            </button>
+            {saved && <span className="text-xs text-green-600">保存しました</span>}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+// ============================================================
 // ハムストリング分類の分岐（BAMIC × 筋 × 部位）
 //   プロトコル一覧は増やさず、ハムストリングを選んだ選手にだけ出す
 // ============================================================
@@ -11545,7 +11672,7 @@ function HamstringClassificationCard({ orgId, player, protocol, readOnly, onSave
     return () => {
       active = false;
     };
-  }, [orgId, isHamstring, player.bamicGrade, player.hamstringMuscle, player.hamstringLocation]);
+  }, [orgId, isHamstring, player.bamicGrade, player.jissGrade, player.hamstringMuscle, player.hamstringLocation]);
 
   if (!isHamstring) return null;
 
