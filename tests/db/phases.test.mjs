@@ -1112,6 +1112,22 @@ ok((await db.query("select jiss_grade from injuries where player_id = 'p49-me'")
 ok((await as(U6, "select * from public.same_injury_return_days('p49-me')")).rows?.length === 0, "[v49] 同じ分類の選手がいなければ0件");
 await db.exec("delete from players where id like 'p49-%'");
 
+// ===== v50：JISS 分類の度（II型・III型は 1〜3度） =====
+ok(!(await run("supabase_migration_v50_jiss_degree.sql")), "[v50] 適用 1 回目");
+ok(!(await run("supabase_migration_v50_jiss_degree.sql")), "[v50] 適用 2 回目（冪等）");
+await db.exec(`insert into players (id, org_id, name, pin, protocol_id, jiss_grade, injury_date) values
+    ('p50-me', 'comm-b', '本人', '0000', 'comm-b-proto-adductor-brevis-10', 'II-2', '2026-11-01'),
+    ('p50-a',  'comm-b', '同じ度', '0000', 'comm-b-proto-adductor-brevis-10', 'II-2', '2026-09-01'),
+    ('p50-b',  'comm-b', '別の度', '0000', 'comm-b-proto-adductor-brevis-10', 'II-1', '2026-09-01');
+  insert into phase_history (player_id, protocol_id, phase_number, entered_at) values
+    ('p50-a', 'comm-b-proto-adductor-brevis-10', ${nph49}, '2026-09-21 01:00+00'),
+    ('p50-b', 'comm-b-proto-adductor-brevis-10', ${nph49}, '2026-09-11 01:00+00');`);
+const r50 = (await as(U6, "select * from public.same_injury_return_days('p50-me')")).rows?.[0];
+ok(r50?.sample_size === 1 && Number(r50.avg_days) === 20, "[v50] 同じ型でも度が違う選手とは比べない " + JSON.stringify(r50));
+ok(!!(await run2("update players set jiss_grade = 'I-2' where id = 'p50-me'")) && !(await run2("update players set jiss_grade = 'III-3' where id = 'p50-me'")), "[v50] I型に度は付けない・III型 3度は入る");
+ok((await db.query("select jiss_grade from injuries where player_id = 'p50-me'")).rows[0]?.jiss_grade === "III-3", "[v50] いまの怪我にも写る");
+await db.exec("delete from players where id like 'p50-%'");
+
 // ===== ④ finalize =====
 ok(!(await run("supabase_migration_v17_finalize.sql")), "[④] v17_finalize の実行 1 回目");
 ok(!(await run("supabase_migration_v17_finalize.sql")), "[④] v17_finalize の実行 2 回目（冪等）");
