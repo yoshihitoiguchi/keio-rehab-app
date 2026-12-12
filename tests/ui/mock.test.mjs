@@ -43,6 +43,8 @@ const protocol = { id: "hs", org_id: "default", name: "ハムストリング肉�
   faq: [{ q: "Mini Hurdle の「狭め」はどのくらい？", a: "身長と同じくらいの幅です。" }] };
 // 「続ける種目」の設定がないプロトコル（ほかの怪我）。分類はハムストリングと同じでも、案内は出ないこと
 const otherProtocol = { ...protocol, id: "other", name: "前十字靭帯損傷", continue_rule: null };
+// 短内転筋肉離れ（v49。ハムストリングと同じ中身で、分類は JISS）
+const adductorProtocol = { ...protocol, id: "ad", name: "短内転筋肉離れ", classification_scheme: "jiss" };
 const exercises = [
   { id: 1, protocol_id: "hs", name: "Heel Dig ISO", intro_phase: 1, category: "isometric", continues: true, is_gate_exercise: true, sort_order: 10 },
   { id: 5, protocol_id: "hs", name: "Bilateral RDL", intro_phase: 3, category: "strength", continues: true, is_gate_exercise: true, sort_order: 50, prescription: "6〜10回×3set" },
@@ -103,7 +105,7 @@ function respond(st, url, method, body) {
   if (p === "/rest/v1/rpc/transfer_create") { st.transferCreated = (st.transferCreated || 0) + 1; return { code: "48151623", expires_at: iso(new Date(Date.now() + 1800000)) }; }
   if (p === "/rest/v1/rpc/transfer_redeem") return json?.p_code === "48151623" ? { org: { id: "default", name: "テスト組織" }, player: { id: "p-1", name: "山田 太郎" } } : null;
   if (p === "/rest/v1/organizations") return [{ id: "default", name: "テスト組織" }];
-  if (p === "/rest/v1/protocols") return [protocol, otherProtocol];
+  if (p === "/rest/v1/protocols") return [protocol, otherProtocol, adductorProtocol];
   if (p === "/rest/v1/player_directory") return [{ id: "p-1", name: "山田 太郎" }];
   if (p === "/rest/v1/exercises") return exercises.map((e) => ({ ...e, org_id: "default", protocol_id: st.protocolId }));
   if (p === "/rest/v1/exercise_videos") return Object.entries(st.videos || {}).map(([name, video_url]) => ({ name, video_url }));
@@ -559,7 +561,7 @@ try {
     let t = await text(c);
     ok(!t.includes("条件A-1") && t.includes("PHASE と条件") && !t.includes("怪我の名称"), "プロトコル：PHASE の一覧と追加フォームは、最初は畳んである");
     const h = await c.evaluate(() => document.documentElement.scrollHeight);
-    ok(h < 1400, "プロトコルの画面が短くなった（" + h + "px。以前は約3,000px）");
+    ok(h < 1700, "プロトコルの画面が短くなった（" + h + "px。プロトコル3つ。以前は2つで約3,000px）");
     await clickText(c, "PHASE と条件"); await sleep(300);
     ok((await text(c)).includes("条件A-1"), "押すと PHASE と条件が開く");
     await clickText(c, "プロトコルを追加"); await sleep(300);
@@ -1563,6 +1565,28 @@ try {
     ok(reg && reg.protocol_id === null && reg.injury_date === null && !st4.posts.some((x) => x.p === "/rest/v1/phase_history"), "怪我なしで登録すると、プロトコルなし・PHASE の履歴なし");
     ok(r4.errs.length === 0, "例外なし " + r4.errs.join("|"));
     await r4.close();
+
+    // 選手の登録：短内転筋肉離れは JISS 分類（BAMIC は出さない）
+    const st5 = makeState();
+    const r5 = await newPage(st5);
+    await orgLogin(r5);
+    await clickText(r5, "はじめて使う方はこちら"); await sleep(400);
+    await r5.type('input[placeholder="例：鈴木 颯太"]', "内田 二");
+    ok((await text(r5)).includes("短内転筋肉離れ"), "いまの怪我に短内転筋肉離れがある");
+    await r5.select("select", "ad"); await sleep(200);
+    const t5 = await text(r5);
+    ok(t5.includes("JISS分類") && !t5.includes("BAMIC") && !t5.includes("損傷筋"), "短内転筋肉離れでは JISS 分類だけを出す");
+    const sels5 = await r5.$$("select");
+    await sels5[1].select("II");
+    await r5.type('input[type="date"]', "2026-12-01").catch(() => {});
+    const pins5 = await r5.$$('input[maxlength="4"]');
+    await pins5[0].type("3333"); await pins5[1].type("3333");
+    if (process.env.SHOT_DIR) await r5.screenshot({ path: process.env.SHOT_DIR + "/register-adductor.png", fullPage: true });
+    await clickText(r5, "登録する"); await sleep(1200);
+    const reg5 = st5.posts.find((x) => x.p === "/rest/v1/players")?.b;
+    ok(reg5 && reg5.protocol_id === "ad" && reg5.jiss_grade === "II" && reg5.bamic_grade === null, "短内転筋肉離れで登録すると JISS 分類を保存し、BAMIC は空 " + JSON.stringify(reg5 && { p: reg5.protocol_id, j: reg5.jiss_grade }));
+    ok(r5.errs.length === 0, "例外なし " + r5.errs.join("|"));
+    await r5.close();
   });
 } finally {
   try { await browser?.close(); } catch {}

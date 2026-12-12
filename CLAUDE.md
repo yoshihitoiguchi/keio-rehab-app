@@ -53,6 +53,9 @@ const DISCLAIMER_SYMPTOM = "しびれ、安静時や夜間の痛み、練習中�
 - プロトコルの中身（PHASE・条件・種目）は作者（医師）とコーチが決める。**Claude が医学的な内容を推測で作らない。** 出典か作者の文面をもらってから入れる。
 - 指導者の「プロトコル」タブで追加でき、新しい組織には `default` の内容がコピーされる（v20）。
 - 分類（BAMIC・損傷筋・部位）はハムストリング専用（`classificationScheme === "hamstring"`）。他のケガで分類が要るときは、そのケガ用の分類を別に用意する。
+- **短内転筋肉離れ**（v49・v15.43。作者の依頼 2026-12-12）：中身はハムストリング肉離れのプロトコルをそのままコピーした別のプロトコル（`…proto-adductor-brevis-10`）。
+  分類は **JISS 分類**（`classificationScheme === "jiss"`・`players.jiss_grade` = I / II / III。I型＝出血、II型＝筋腱移行部、III型＝腱付着部）。BAMIC・損傷筋・部位は使わない。
+  同じ受傷の比較は「プロトコル・BAMIC・損傷筋・部位・JISS 分類」がすべて一致する選手とだけ（プロトコルが違うので、ハムストリングとは比べない）。コピーした後は別物なので、ハムストリング側を直しても短内転筋側は変わらない。
 
 ### 基準の表示の仕方
 
@@ -168,7 +171,7 @@ Claude.ai のプレビュー環境が相対import（`./supabaseClient.js` など
 | `org_login_failures` | 組織ログインの失敗記録（利用者ごと15分に10回、組織ごと15分に100回の制限。1日で消える）（v15） |
 | `resprint_migration_backup` | ③の直前のポリシー・権限・設定の退避と、③を戻した記録（v16。アプリからは読めない） |
 | `app_settings` | 組織ごとの設定（指導者パスワードなど） |
-| `players` | 選手。`pin`（4桁）、`bamic_grade`、`hamstring_muscle`、`hamstring_location` ほか。`moved_to_returned_at` は指導者が復帰者リストへ移した日時（v37。null なら従来どおり、復帰の記録から15日目に自動で復帰者リスト）。`is_demo` はデモの選手（v40。集計・比較に含めない。指導者が「記録」タブで切り替える。名前が「デモ」で始まる選手は v40 で true にした） |
+| `players` | 選手。`pin`（4桁）、`bamic_grade`、`hamstring_muscle`、`hamstring_location`、`jiss_grade`（v49。JISS 分類 I/II/III）ほか。`moved_to_returned_at` は指導者が復帰者リストへ移した日時（v37。null なら従来どおり、復帰の記録から15日目に自動で復帰者リスト）。`is_demo` はデモの選手（v40。集計・比較に含めない。指導者が「記録」タブで切り替える。名前が「デモ」で始まる選手は v40 で true にした） |
 | `protocols` | プロトコル本体。`phases` はJSON配列。**PHASE数は可変**（ハムストリングは10） |
 | `phase_menus` / `exercises` / `exercise_steps` | フェーズ別メニューと種目内ステップ |
 | `offsite_domains` / `offsite_items` / `player_offsite_selections` | オフサイトメニュー（A〜Kの11ドメイン）と選手ごとの選択 |
@@ -291,6 +294,7 @@ GitHub Actions の **「本番DBに反映」**（`.github/workflows/db-apply.yml
 | v21_coach_password | **適用済み（2026-09-28）** | 指導者パスワードを管理者が設定、照合はサーバー側（`coach_check`）。ハッシュはアプリから読めない |
 | v20_org_template | **適用済み（2026-09-28）** | 新しい組織に `default` のプロトコル・種目・段階・Phase別メニューを自動コピー。`phase_menus` の Phase 上限を 5→20 |
 | v45_phase_advance_notice | **未適用（2026-12-05 に確認。作者の判断で当面は適用しない）** | 選手が次の PHASE に進んだら（`phase_advances` に行が入ったら）指導者へ「選手が次の PHASE に進みました」を送るトリガー。トリガーの追加だけ。戻し方はファイルの冒頭 |
+| v49_adductor_jiss | **適用（2026-12-12）** | `players.jiss_grade`・`injuries.jiss_grade`、各組織の「短内転筋肉離れ」（ハムストリング肉離れのコピー・`classification_scheme='jiss'`）、同じ受傷の関数3つに JISS 分類の一致を追加、`player_return_days` に `jiss_grade` 列。戻し方はファイルの冒頭 |
 | v48_reminder_hour | **適用（2026-12-07）** | `org_condition_settings.reminder_hour`（お知らせの時刻）・`resprint_private.run_report_reminders_at()`。`resprint-report-reminders` を毎時に。追加と関数の置き換えだけ。戻し方はファイルの冒頭 |
 | v47_condition | **適用（2026-12-05）** | `injuries`（怪我ごとの記録。`players` の受傷関係の列はトリガーでいまの怪我に写す）・`players.current_injury_id`・各記録表の `injury_id`・日報の列（体調・睡眠時間・練習時間・きつさ・スタンプ・入力した人）・`report_pain_sites`・`org_condition_settings`・`condition_alerts`（基準に当たった日報。指導者へ通知）・`injury_start()`。追加だけ。戻し方はファイルの冒頭 |
 | v42_auto_publish_slots | **適用済み（2026-10-31）** | 2人以上そろった日時を自動で公開するトリガー（`sync_slot`）と、過ぎた空き枠・空き時間の削除（`purge_past_schedule`、毎時）。戻し方はファイルの冒頭 |
@@ -395,10 +399,10 @@ grep -c "ConsultationRequestCard" src/App.jsx   # 2（定義＋使用）なら�
 公開の確認は、本番の JS に番号が入っているかで行う（`curl` で `/assets/index-*.js` を取り、`v15.14` を探す）。
 
 ```js
-const APP_BUILD = "v15.42";
+const APP_BUILD = "v15.43";
 ```
 
-本番に出ているのは `v15.42`（2026-12-07 公開）。
+本番に出ているのは `v15.43`（2026-12-12 公開）。
 
 過去に「全く改善されてない」が3回続き、原因が
 **App.jsx をリポジトリ直下に置いていて `src/` に入っていなかった**ことだった。
@@ -677,6 +681,10 @@ v16 後も残る穴（優先順。2026-09-27 のレビューで確認したも�
 ---
 
 ## 変更履歴
+
+### 2026-12-12（v15.43・v49：Claude Code）
+- 「いまの怪我」に短内転筋肉離れ（作者の依頼）。プロトコルはハムストリング肉離れのコピー、分類は JISS 分類（登録画面・指導者の「記録」・選手の「その他」）。
+  同じ受傷の比較・復帰の目安・全体復帰まであとは、同じ病名＋同じ JISS 分類の選手とだけ比べる。CSV に「JISS分類」列。
 
 ### 2026-10-31（v15.30：Claude Code）
 - 指導者ログインで立場を選ぶ（作者の依頼）。指導者パスワードのあとに「コーチ／学生トレーナー／トレーナー／医師」を選び、端末に覚える（`resprint.staffRole`、
