@@ -372,7 +372,7 @@ function errText(err) {
 
 // 画面右上に表示するビルド識別子。
 // デプロイが反映されているかを一目で確認するためのもの。
-const APP_BUILD = "v15.46";
+const APP_BUILD = "v15.47";
 // 種目の動画の「共通の動画」を書き換えられる組織（v51。ほかの組織の指導者が登録した動画は、その組織にだけ出る）
 const VIDEO_MASTER_ORG = "keiotf";
 
@@ -648,6 +648,24 @@ function clearInviteFromUrl() {
   if (typeof window === "undefined" || !window.location.hash.includes("join=")) return;
   // LINE などの中で開いたときは残す（「Safari で開く」を押したときに招待がそのまま引き継がれるように）
   if (inAppBrowserName()) return;
+  try {
+    window.history.replaceState(null, "", window.location.pathname + window.location.search);
+  } catch {
+    window.location.hash = "";
+  }
+}
+
+// v53：組織作成用リンク（管理者が発行し、外部のチームが自分で組織を作る。1回だけ・期限つき）
+function makeSignupLink(code) {
+  return `${window.location.origin}/#signup=${code}`;
+}
+function readSignupCodeFromUrl() {
+  if (typeof window === "undefined") return null;
+  const m = window.location.hash.match(/signup=([0-9a-fA-F]{32})/);
+  return m ? m[1].toLowerCase() : null;
+}
+function clearSignupFromUrl() {
+  if (typeof window === "undefined" || !window.location.hash.includes("signup=")) return;
   try {
     window.history.replaceState(null, "", window.location.pathname + window.location.search);
   } catch {
@@ -1361,6 +1379,8 @@ function RehabApp() {
 
   // 招待リンクで開かれたとき（読み取ったらアドレス欄からは消える）
   const [invite, setInvite] = useState(() => readInviteFromUrl());
+  // v53：組織作成用リンクで開かれたとき
+  const [signupCode, setSignupCode] = useState(() => readSignupCodeFromUrl());
   useEffect(() => {
     clearInviteFromUrl();
   }, []);
@@ -1543,6 +1563,25 @@ function RehabApp() {
     setPlayerDirectory([]);
     setPhaseMenus([]);
   };
+
+  if (signupCode) {
+    return (
+      <OrgSignup
+        code={signupCode}
+        onCancel={() => {
+          clearSignupFromUrl();
+          setSignupCode(null);
+        }}
+        onDone={(next) => {
+          clearSignupFromUrl();
+          setSignupCode(null);
+          if (org) handleSwitchOrg({ skipServer: true });
+          setInvite(null);
+          setOrg(next);
+        }}
+      />
+    );
+  }
 
   if (!org) {
     return (
@@ -1808,10 +1847,10 @@ function AdminLogin({ onChangeMode, onAuthed }) {
 }
 
 // 招待リンクの表示（コピー・共有）
-function InviteLinkCard({ invite, onClose }) {
+function InviteLinkCard({ invite, onClose, title, note, shareText }) {
   const [copied, setCopied] = useState(false);
   const canShare = typeof navigator !== "undefined" && typeof navigator.share === "function";
-  const message = `RE:SPRINT「${invite.name}」への招待です。\nこのリンクを開くとログインできます。\n${invite.link}`;
+  const message = shareText || `RE:SPRINT「${invite.name}」への招待です。\nこのリンクを開くとログインできます。\n${invite.link}`;
 
   const copy = async () => {
     try {
@@ -1835,16 +1874,22 @@ function InviteLinkCard({ invite, onClose }) {
     <div className="bg-white rounded-2xl border border-blue-200 p-5 shadow-sm">
       <div className="flex items-start justify-between gap-2 mb-2">
         <p className="text-sm font-bold text-slate-700 flex items-center gap-1.5">
-          <LinkIcon size={16} className="text-blue-600" /> 「{invite.name}」の招待リンク
+          <LinkIcon size={16} className="text-blue-600" /> {title || `「${invite.name}」の招待リンク`}
         </p>
-        <button onClick={onClose} className="text-slate-400 hover:text-slate-600 p-2.5 -m-2" aria-label="閉じる">
-          <X size={16} />
-        </button>
+        {onClose && (
+          <button onClick={onClose} className="text-slate-400 hover:text-slate-600 p-2.5 -m-2" aria-label="閉じる">
+            <X size={16} />
+          </button>
+        )}
       </div>
       <p className="text-[11px] text-slate-500 leading-relaxed mb-2">
-        このリンクを LINE などでメンバーに送ってください。開くだけでこの組織にログインできます。
-        リンクにはパスワードが含まれるので、メンバー以外には渡さないでください。
-        パスワードを変更すると、このリンクは使えなくなります。
+        {note || (
+          <>
+            このリンクを LINE などでメンバーに送ってください。開くだけでこの組織にログインできます。
+            リンクにはパスワードが含まれるので、メンバー以外には渡さないでください。
+            パスワードを変更すると、このリンクは使えなくなります。
+          </>
+        )}
       </p>
       <p className="text-[11px] font-mono break-all bg-slate-50 border border-slate-200 rounded-lg p-2 mb-3 select-all">
         {invite.link}
@@ -1866,6 +1911,296 @@ function InviteLinkCard({ invite, onClose }) {
         )}
       </div>
     </div>
+  );
+}
+
+// v53：組織作成用リンク（管理者画面）。発行・一覧・取り消し
+const SIGNUP_LINK_DAYS = 7;
+function signupLinkShareText(link) {
+  return `RE:SPRINT の組織作成用リンクです。\nこのリンクを開いて、チーム名とパスワードを決めると、チームの組織ができます（1回だけ使えます）。\n${link}`;
+}
+function SignupLinksCard({ onChanged }) {
+  const [links, setLinks] = useState(null);
+  const [created, setCreated] = useState(null); // { link, note }
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const [showAll, setShowAll] = useState(false);
+
+  const load = async () => {
+    try {
+      const rows = await sbRpc("admin_signup_link_list");
+      setLinks(Array.isArray(rows) ? rows : []);
+    } catch {
+      setLinks(null); // 関数がない DB では出さない
+    }
+  };
+  useEffect(() => {
+    load();
+  }, []);
+
+  const issue = async () => {
+    setError(null);
+    setBusy(true);
+    try {
+      const r = await sbRpc("admin_signup_link_create", { p_note: note.trim() || null, p_days: SIGNUP_LINK_DAYS });
+      setCreated({ link: makeSignupLink(r.code), note: r.note || "" });
+      setNote("");
+      await load();
+    } catch (err) {
+      setError(errText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const revoke = async (row) => {
+    const sure = await askConfirm("このリンクを取り消しますか？", {
+      body: "取り消すと、このリンクからは組織を作れなくなります。",
+      okLabel: "取り消す",
+      danger: true,
+    });
+    if (!sure) return;
+    try {
+      await sbRpc("admin_signup_link_revoke", { p_code: row.code });
+      if (created?.link === makeSignupLink(row.code)) setCreated(null);
+      await load();
+    } catch (err) {
+      setError(errText(err));
+    }
+  };
+
+  if (links === null) return null;
+  const now = Date.now();
+  const statusOf = (l) =>
+    l.used_at ? "used" : new Date(l.expires_at).getTime() < now ? "expired" : "open";
+  const visible = showAll ? links : links.filter((l) => statusOf(l) === "open" || (l.used_at && now - new Date(l.used_at).getTime() < 30 * 86400000));
+
+  return (
+    <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm" data-testid="signup-links">
+      <p className="text-sm font-bold text-slate-700 mb-3 flex items-center gap-1.5">
+        <LinkIcon size={16} className="text-blue-600" /> 組織作成用リンク
+      </p>
+      {created && (
+        <div className="mb-3">
+          <InviteLinkCard
+            invite={{ name: created.note || "組織作成", link: created.link }}
+            title={created.note ? `「${created.note}」用の組織作成用リンク` : "組織作成用リンク"}
+            note={`チームの代表の方に送ってください。開くとチーム名・組織ID・パスワードを決めて組織を作れます。1回だけ・${SIGNUP_LINK_DAYS}日間使えます。`}
+            shareText={signupLinkShareText(created.link)}
+            onClose={() => setCreated(null)}
+          />
+        </div>
+      )}
+      <label className="text-xs text-slate-500">メモ（どのチーム向けか）</label>
+      <input
+        value={note}
+        onChange={(e) => setNote(e.target.value)}
+        placeholder="例：〇〇FC"
+        maxLength={100}
+        className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm mt-1 mb-3"
+      />
+      {error && <p className="text-xs text-red-600 mb-2">{error}</p>}
+      <button
+        onClick={issue}
+        disabled={busy}
+        className="w-full py-2.5 rounded-lg bg-blue-600 text-white text-sm font-bold hover:bg-blue-700 disabled:bg-slate-300 flex items-center justify-center gap-2"
+      >
+        {busy && <Loader2 size={14} className="animate-spin" />}
+        リンクを発行する
+      </button>
+      {links.length > 0 && (
+        <ul className="mt-4 divide-y divide-slate-100">
+          {visible.map((l) => {
+            const st = statusOf(l);
+            return (
+              <li key={l.code} className="py-2 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-slate-700 break-words">{l.note || "メモなし"}</p>
+                  <p className="text-[10px] text-slate-400">
+                    {st === "used"
+                      ? `${formatDateTimeJa(l.used_at)}に「${l.used_org_name || l.used_org_id || "削除された組織"}」が作成`
+                      : st === "expired"
+                        ? `期限切れ（${formatDateTimeJa(l.expires_at)}まで）`
+                        : `${formatDateTimeJa(l.expires_at)}まで使えます`}
+                  </p>
+                </div>
+                {st === "open" && (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      onClick={() => setCreated({ link: makeSignupLink(l.code), note: l.note || "" })}
+                      className="text-xs text-blue-700 border border-blue-200 rounded-lg px-2.5 py-2 bg-white"
+                    >
+                      リンク
+                    </button>
+                    <button
+                      onClick={() => revoke(l)}
+                      className="text-xs text-slate-500 border border-slate-200 rounded-lg px-2.5 py-2 bg-white"
+                    >
+                      取り消す
+                    </button>
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {links.length > visible.length && (
+        <button onClick={() => setShowAll(true)} className="mt-2 text-xs text-slate-500 underline">
+          期限切れも表示する
+        </button>
+      )}
+    </div>
+  );
+}
+
+// v53：組織作成用リンクを開いたときの画面（チームが自分で組織を作る）
+function OrgSignup({ code, onDone, onCancel }) {
+  const [check, setCheck] = useState(null); // null=確認中 / { ok, reason }
+  const [orgName, setOrgName] = useState("");
+  const [orgId, setOrgId] = useState("");
+  const [orgPw, setOrgPw] = useState("");
+  const [orgPwConfirm, setOrgPwConfirm] = useState("");
+  const [coachPw, setCoachPw] = useState("");
+  const [coachPwConfirm, setCoachPwConfirm] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const [made, setMade] = useState(null); // { id, name, link }
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        await ensureAnonymousSession();
+        const r = await sbRpc("signup_check", { p_code: code });
+        if (active) setCheck(r || { ok: false, reason: "not_found" });
+      } catch (err) {
+        if (active) setCheck({ ok: false, reason: "error", message: errText(err) });
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [code]);
+
+  const submit = async () => {
+    setError(null);
+    const id = orgId.trim();
+    if (!orgName.trim()) return setError("チーム名を入力してください。");
+    if (!/^[A-Za-z0-9_-]{2,40}$/.test(id)) return setError("組織IDは半角英数字・ハイフン・アンダースコアで2〜40文字にしてください。");
+    if (normalizeOrgPassword(orgPw).length < ORG_PASSWORD_MIN) return setError(`組織パスワードは${ORG_PASSWORD_MIN}文字以上にしてください。`);
+    if (orgPw !== orgPwConfirm) return setError("組織パスワード（確認）が一致しません。");
+    if (normalizeOrgPassword(coachPw).length < 4) return setError("指導者パスワードは4文字以上にしてください。");
+    if (coachPw !== coachPwConfirm) return setError("指導者パスワード（確認）が一致しません。");
+    if (normalizeOrgPassword(coachPw) === normalizeOrgPassword(orgPw)) return setError("指導者パスワードは、組織パスワードと別のものにしてください。");
+    setBusy(true);
+    try {
+      const r = await sbRpc("signup_create_org", {
+        p_code: code,
+        p_id: id,
+        p_name: orgName.trim(),
+        p_password: normalizeOrgPassword(orgPw),
+        p_coach_password: normalizeOrgPassword(coachPw),
+      });
+      setMade({ id: r.id, name: r.name, link: makeInviteLink(r.id, normalizeOrgPassword(orgPw)) });
+      setOrgPw("");
+      setOrgPwConfirm("");
+      setCoachPw("");
+      setCoachPwConfirm("");
+    } catch (err) {
+      setError(errText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const input = "w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm mt-1 mb-3";
+
+  if (made) {
+    return (
+      <div className="min-h-screen bg-slate-100 px-4 py-8 safe-top safe-bottom safe-x">
+        <div className="max-w-sm mx-auto space-y-4" data-testid="signup-done">
+          <div className="bg-white rounded-2xl border border-green-200 p-5 shadow-sm text-center">
+            <CheckCircle2 size={36} className="text-green-600 mx-auto" />
+            <p className="text-base font-bold text-slate-800 mt-2">「{made.name}」を作りました</p>
+            <p className="text-xs text-slate-500 mt-1">
+              組織ID <span className="font-mono">{made.id}</span>
+            </p>
+          </div>
+          <InviteLinkCard invite={{ name: made.name, link: made.link }} />
+          <p className="text-[11px] text-slate-500 leading-relaxed px-1">
+            指導者パスワードは指導者にだけ伝えてください。パスワードは忘れないよう控えておいてください。
+          </p>
+          <button
+            onClick={() => onDone({ id: made.id, name: made.name })}
+            className="w-full py-3 rounded-xl bg-blue-600 text-white text-base font-bold hover:bg-blue-700"
+          >
+            アプリを始める
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <LoginShell mode="org" onChangeMode={() => {}}>
+      <div data-testid="org-signup">
+        <p className="text-sm font-bold text-slate-700 text-center mb-4">チームの組織を作る</p>
+        {check === null && (
+          <p className="text-sm text-slate-400 flex items-center justify-center gap-2 py-6">
+            <Loader2 size={14} className="animate-spin" /> 確認中...
+          </p>
+        )}
+        {check && !check.ok && (
+          <div className="text-center py-2">
+            <p className="text-sm text-red-600 mb-4">
+              {check.reason === "used"
+                ? "このリンクはすでに使われています。"
+                : check.reason === "expired"
+                  ? "このリンクは期限が切れています。"
+                  : check.message || "このリンクは使えません。"}
+              発行した人に新しいリンクをもらってください。
+            </p>
+            <button onClick={onCancel} className="text-xs text-slate-500 underline py-2">
+              ログイン画面へ
+            </button>
+          </div>
+        )}
+        {check?.ok && (
+          <>
+            <label className="text-xs text-slate-500">チーム名（画面に表示されます）</label>
+            <input value={orgName} onChange={(e) => setOrgName(e.target.value)} maxLength={100} placeholder="例：〇〇FC" className={input} />
+            <label className="text-xs text-slate-500">組織ID（ログインに使います・あとから変更できません）</label>
+            <input
+              value={orgId}
+              onChange={(e) => setOrgId(e.target.value)}
+              placeholder="例：maru-fc"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              maxLength={40}
+              className={`${input} font-mono`}
+            />
+            <label className="text-xs text-slate-500">組織パスワード（メンバー全員が使います）</label>
+            <input type="password" autoComplete="new-password" value={orgPw} onChange={(e) => setOrgPw(e.target.value)} placeholder={`${ORG_PASSWORD_MIN}文字以上`} className={input} />
+            <input type="password" autoComplete="new-password" value={orgPwConfirm} onChange={(e) => setOrgPwConfirm(e.target.value)} placeholder="もう一度入力" className={`${input} -mt-1`} />
+            <label className="text-xs text-slate-500">指導者パスワード（指導者だけが使います）</label>
+            <input type="password" autoComplete="new-password" value={coachPw} onChange={(e) => setCoachPw(e.target.value)} placeholder="4文字以上" className={input} />
+            <input type="password" autoComplete="new-password" value={coachPwConfirm} onChange={(e) => setCoachPwConfirm(e.target.value)} placeholder="もう一度入力" className={`${input} -mt-1`} />
+            {error && <p className="text-red-500 text-sm mb-2 text-center">{error}</p>}
+            <button
+              onClick={submit}
+              disabled={busy}
+              className="w-full py-3 rounded-lg bg-blue-600 text-white text-sm font-bold hover:bg-blue-700 disabled:bg-slate-300 flex items-center justify-center gap-2"
+            >
+              {busy && <Loader2 size={14} className="animate-spin" />}
+              {busy ? "作成中..." : "組織を作る"}
+            </button>
+          </>
+        )}
+      </div>
+    </LoginShell>
   );
 }
 
@@ -2192,6 +2527,8 @@ function OrgManager({ onBack }) {
           </p>
         )}
         {invite && <InviteLinkCard invite={invite} onClose={() => setInvite(null)} />}
+
+        <SignupLinksCard onChanged={load} />
 
         <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
           <p className="text-sm font-bold text-slate-700 mb-3 flex items-center gap-1.5">

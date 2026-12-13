@@ -1176,6 +1176,40 @@ await db.query("select public.resprint_clone_template('default','comm-a')");
 ok((await db.query("select (public.resprint_clone_template('default','comm-a'))->>'protocols' as n")).rows[0].n === "0"
    && (await db.query("select count(*)::int n from protocols where org_id = 'comm-a' and id not like 'comm-a-%'")).rows[0].n === 0, "[v52] default からのコピーは今までと同じ ID（2回目は重複しない）");
 
+// ===== v53：組織作成用リンク =====
+ok(!(await run("supabase_migration_v53_signup_links.sql")), "[v53] 適用 1 回目");
+ok(!(await run("supabase_migration_v53_signup_links.sql")), "[v53] 適用 2 回目（冪等）");
+ok(!!(await as(U4, "select public.admin_signup_link_create('外部', 7)")).error, "[v53] 管理者でなければリンクを発行できない");
+const link53 = one(await as(ADMIN, "select public.admin_signup_link_create('サッカー部', 7)"));
+ok(/^[0-9a-f]{32}$/.test(link53?.code || ""), "[v53] リンクのコードは推測できない長さ " + JSON.stringify(link53));
+ok(!!(await as(U4, "select * from resprint_private.org_signup_links")).error, "[v53] コードの表はアプリから読めない");
+const US = randomUUID();
+await db.exec(`insert into auth.users (id, is_anonymous) values ('${US}', true)`);
+ok(one(await as(US, `select public.signup_check('${link53.code}')`))?.ok === true, "[v53] 受け取った人はリンクが使えるか確かめられる");
+ok(one(await as(US, "select public.signup_check('0000')"))?.ok === false, "[v53] 違うコードは使えない");
+ok(!!(await as(US, `select public.signup_create_org('${link53.code}','soc53','サッカー53','soc53-pass1','')`)).error, "[v53] 指導者パスワードは必須");
+ok(!!(await as(US, `select public.signup_create_org('${link53.code}','keiotf','x','soc53-pass1','coach53')`)).error
+   && one(await as(US, `select public.signup_check('${link53.code}')`))?.ok === true, "[v53] 失敗したらリンクは使われていないまま（組織IDの重複など）");
+const made53 = one(await as(US, `select public.signup_create_org('${link53.code}','soc53','サッカー53','soc53-pass1','coach53')`));
+ok(made53?.id === "soc53" && made53?.copied?.protocols > 0, "[v53] リンクから組織ができ、慶應のプロトコルがコピーされる " + JSON.stringify(made53));
+ok((await as(US, "select id from protocols where org_id = 'soc53'")).rows?.length === made53.copied.protocols, "[v53] 作った端末は、そのまま新しい組織に入っている");
+ok((await as(US, "select count(*)::int n from players where org_id = 'keiotf'")).rows?.[0]?.n === 0, "[v53] 作った端末から慶應の選手は見えない");
+ok(one(await as(US, "select public.coach_check('soc53','coach53')"))?.ok === true, "[v53] 指導者パスワードが設定されている");
+const US2 = randomUUID();
+await db.exec(`insert into auth.users (id, is_anonymous) values ('${US2}', true)`);
+ok(!!(await as(US2, `select public.signup_create_org('${link53.code}','soc53b','二回目','soc53b-pass1','coach53b')`)).error
+   && one(await as(US2, `select public.signup_check('${link53.code}')`))?.reason === "used", "[v53] リンクは1回だけ使える");
+const list53 = one(await as(ADMIN, "select public.admin_signup_link_list()"));
+ok(list53?.[0]?.used_org_id === "soc53" && list53[0].used_org_name === "サッカー53" && list53[0].note === "サッカー部", "[v53] 管理者の一覧に、使われた組織が出る");
+const old53 = one(await as(ADMIN, "select public.admin_signup_link_create(null, 1)"));
+await db.exec(`update resprint_private.org_signup_links set expires_at = now() - interval '1 minute' where code = '${old53.code}'`);
+ok(one(await as(US2, `select public.signup_check('${old53.code}')`))?.reason === "expired" && !!(await as(US2, `select public.signup_create_org('${old53.code}','soc53c','期限切れ','soc53c-pass1','coach53c')`)).error, "[v53] 期限が切れたリンクは使えない");
+const rv53 = one(await as(ADMIN, "select public.admin_signup_link_create(null, 7)"));
+ok(one(await as(ADMIN, `select public.admin_signup_link_revoke('${rv53.code}')`)) === true && one(await as(US2, `select public.signup_check('${rv53.code}')`))?.ok === false, "[v53] 取り消したリンクは使えない");
+ok(one(await as(ADMIN, `select public.admin_signup_link_revoke('${link53.code}')`)) === false, "[v53] 使われたリンクは取り消せない（記録が残る）");
+const adm53 = one(await as(ADMIN, "select public.admin_create_org('adm53','管理者53','adm53-pass1','adm53-coach')"));
+ok(adm53?.id === "adm53" && adm53.coach_password_set === true, "[v53] 管理者の組織の追加はこれまでどおり");
+
 // ===== ④ finalize =====
 ok(!(await run("supabase_migration_v17_finalize.sql")), "[④] v17_finalize の実行 1 回目");
 ok(!(await run("supabase_migration_v17_finalize.sql")), "[④] v17_finalize の実行 2 回目（冪等）");
