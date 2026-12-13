@@ -372,7 +372,7 @@ function errText(err) {
 
 // 画面右上に表示するビルド識別子。
 // デプロイが反映されているかを一目で確認するためのもの。
-const APP_BUILD = "v15.47";
+const APP_BUILD = "v15.48";
 // 種目の動画の「共通の動画」を書き換えられる組織（v51。ほかの組織の指導者が登録した動画は、その組織にだけ出る）
 const VIDEO_MASTER_ORG = "keiotf";
 
@@ -1341,7 +1341,7 @@ function UpdateNotice() {
   return (
     <div
       role="status"
-      className="fixed z-40 left-3 right-3 bottom-[calc(72px+env(safe-area-inset-bottom,0px))] sm:left-auto sm:right-4 sm:w-80 bg-slate-900 text-white rounded-xl shadow-lg px-4 py-3 flex items-center gap-3 print:hidden"
+      className="fixed z-40 left-3 right-3 bottom-[calc(72px+env(safe-area-inset-bottom,0px))] lg:bottom-4 sm:left-auto sm:right-4 sm:w-80 bg-slate-900 text-white rounded-xl shadow-lg px-4 py-3 flex items-center gap-3 print:hidden"
     >
       <p className="text-xs flex-1 leading-snug">
         新しいバージョンがあります。日報・チャットの書きかけは消えません。
@@ -1599,7 +1599,7 @@ function RehabApp() {
     <ConditionSettingsContext.Provider value={{ ...conditionSettings, reload: () => loadConditionSettings(org.id), setRow: setConditionRow }}>
     <div className="min-h-screen bg-slate-100 flex flex-col print:bg-white print:block">
       <header className="bg-slate-900 text-white sticky top-0 z-20 shadow-md print:hidden safe-top safe-x">
-        <div className="max-w-6xl mx-auto flex items-center justify-between gap-2 px-3 sm:px-4 pb-3">
+        <div className="max-w-6xl lg:max-w-none mx-auto flex items-center justify-between gap-2 px-3 sm:px-4 lg:px-6 pb-3">
           <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
             <Flame className="text-orange-400 shrink-0" size={22} />
             <span className="font-bold tracking-tight text-lg whitespace-nowrap">
@@ -3218,7 +3218,7 @@ function StaffRoleBar() {
   const role = useStaffRole();
   return (
     <div className="bg-white border-b border-slate-200 print:hidden">
-      <div className="max-w-6xl mx-auto px-3 sm:px-4 py-1.5 flex items-center justify-end gap-2">
+      <div className="max-w-6xl lg:max-w-none mx-auto px-3 sm:px-4 lg:px-6 py-1.5 flex items-center justify-end gap-2">
         <span className="text-xs text-slate-500">立場</span>
         <select
           value={role}
@@ -3767,9 +3767,9 @@ function CoachDashboard({
   ];
 
   return (
-    <div className="max-w-6xl mx-auto px-4 pt-4 sm:pt-6 pb-28">
+    <div className="max-w-6xl mx-auto px-4 pt-4 sm:pt-6 pb-28 lg:max-w-none lg:pl-60 lg:pr-8 lg:pb-10">
       <nav
-        className="fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 print:hidden safe-nav"
+        className="fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 print:hidden safe-nav lg:inset-x-auto lg:left-0 lg:top-0 lg:w-52 lg:z-10 lg:bg-white lg:border-t-0 lg:border-r lg:pt-[88px]"
         aria-label="指導者メニュー"
       >
         <BottomTabs tabs={tabs} active={subTab} onChange={setSubTab} />
@@ -3807,15 +3807,17 @@ function CoachDashboard({
         </div>
       )}
       {subTab === "settings" && (
-        <div className="max-w-md mx-auto space-y-5">
+        <div className="max-w-md mx-auto space-y-5 lg:max-w-none lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-5 lg:items-start">
           <NotifyToggle orgId={orgId} role="coach" />
           <MeetingUrlSetting orgId={orgId} />
           <ConditionSettingsCard orgId={orgId} />
           <ExportCard players={coachPlayers} protocols={masterProtocols} loading={coachLoading} />
           <CoachSettings orgId={orgId} />
           {/* 免責文は「その他」の一番下に、常に同じ文面で出す */}
-          <StandingNotice />
-          <p className="text-center text-[11px] text-slate-400">{APP_BUILD}</p>
+          <div className="space-y-5 lg:col-span-2">
+            <StandingNotice />
+            <p className="text-center text-[11px] text-slate-400">{APP_BUILD}</p>
+          </div>
         </div>
       )}
       {subTab === "players" &&
@@ -4019,7 +4021,7 @@ function CoachSettings({ orgId }) {
   };
 
   return (
-    <div className="max-w-md bg-white rounded-xl border border-slate-200 p-6">
+    <div className="max-w-md lg:max-w-none bg-white rounded-xl border border-slate-200 p-6">
       <h3 className="font-bold text-slate-700 text-sm mb-4 flex items-center gap-1.5">
         <KeyRound size={16} className="text-blue-600" /> 指導者パスワードの変更
       </h3>
@@ -5159,7 +5161,7 @@ function ProtocolCard({ protocol, onDelete, onSaveVideo, onSaveScheme, onSaveCon
             </div>
           ))}
           {contentError && <p className="text-xs text-red-500">{contentError}</p>}
-          <div className="flex gap-2 sticky bottom-20">
+          <div className="flex gap-2 sticky bottom-20 lg:bottom-4">
             <button
               onClick={() => setEditing(false)}
               disabled={savingContent}
@@ -5703,7 +5705,7 @@ function PlayerManagement({ orgId, masterProtocols, coachPlayers, setCoachPlayer
       }}
     />
     <UnrepliedReports players={coachPlayers} onOpen={openUnreplied} />
-    <div className="grid grid-cols-1 lg:grid-cols-[340px_1fr] gap-6 print:block">
+    <div className="grid grid-cols-1 lg:grid-cols-[340px_1fr] 2xl:grid-cols-[400px_1fr] gap-6 print:block">
       <div className="bg-white rounded-xl border border-slate-200 overflow-hidden h-fit print:hidden">
         <div className="flex border-b border-slate-200">
           <button
@@ -9616,7 +9618,7 @@ function DailyRecordForm({ orgId, player, protocol, mode = "self", onSaved, onSo
       )}
 
       {error && <p className="text-xs text-red-500 mb-2">{error}</p>}
-      <div className={isSelf ? "sticky bottom-[76px] z-10 -mx-5 px-5 pt-2 pb-1 bg-white/95" : ""}>
+      <div className={isSelf ? "sticky bottom-[76px] lg:bottom-0 z-10 -mx-5 px-5 pt-2 pb-1 bg-white/95" : ""}>
       <button
         onClick={handleSubmit}
         disabled={sending}
@@ -9874,7 +9876,7 @@ function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, 
   );
 
   return (
-    <div className="max-w-md mx-auto px-4 pt-5 pb-28 space-y-5">
+    <div className="max-w-md mx-auto px-4 pt-5 pb-28 space-y-5 lg:max-w-none lg:pl-60 lg:pr-8 lg:pb-10 lg:[&>*]:max-w-4xl lg:[&>*]:mx-auto">
       <div className="flex items-center justify-between">
         <div className="min-w-0">
           <h2 className="font-bold text-xl text-slate-800 truncate">{player.name}</h2>
@@ -9950,7 +9952,7 @@ function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, 
           {continueRule && (
             <button
               onClick={() => changeTab("menu")}
-              className="w-full text-left border-2 border-emerald-300 bg-emerald-50 rounded-2xl p-4"
+              className="block w-full text-left border-2 border-emerald-300 bg-emerald-50 rounded-2xl p-4"
             >
               <p className="text-sm font-bold text-emerald-800 flex items-center gap-1.5">
                 <Repeat size={16} /> {continueRule.title}
@@ -10184,7 +10186,7 @@ function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, 
 
       {/* 画面下のタブ（親指で届く位置） */}
       <nav
-        className="fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 print:hidden safe-nav"
+        className="fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 print:hidden safe-nav lg:inset-x-auto lg:left-0 lg:top-0 lg:w-52 lg:z-10 lg:bg-white lg:border-t-0 lg:border-r lg:pt-[88px]"
         aria-label="選手メニュー"
       >
         <BottomTabs tabs={TABS} active={tab} onChange={changeTab} />
@@ -11786,7 +11788,7 @@ function ReportThread({ player, viewer, focusReportId = null, focusAt = null }) 
 // 画面下のタブの中身（選手・指導者で共通）
 function BottomTabs({ tabs, active, onChange }) {
   return (
-    <div className="max-w-md mx-auto grid" style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }}>
+    <div className="max-w-md mx-auto grid lg:flex lg:flex-col lg:max-w-none lg:gap-1 lg:px-3" style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }}>
       {tabs.map((t) => {
         const Icon = t.icon;
         const on = active === t.key;
@@ -11795,14 +11797,14 @@ function BottomTabs({ tabs, active, onChange }) {
             key={t.key}
             onClick={() => onChange(t.key)}
             aria-current={on ? "page" : undefined}
-            className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[56px] text-[11px] font-bold whitespace-nowrap ${
-              on ? "text-blue-600" : "text-slate-400"
+            className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[56px] text-[11px] font-bold whitespace-nowrap lg:flex-row lg:justify-start lg:gap-3 lg:min-h-[44px] lg:px-3 lg:rounded-lg lg:text-sm ${
+              on ? "text-blue-600 lg:bg-blue-50" : "text-slate-400 lg:text-slate-500 lg:hover:bg-slate-50"
             }`}
           >
             <Icon size={22} strokeWidth={on ? 2.4 : 2} />
             {t.label}
             {t.badge > 0 && (
-              <span className="absolute top-1.5 left-1/2 ml-2 min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] leading-[18px] text-center">
+              <span className="absolute top-1.5 left-1/2 ml-2 lg:static lg:ml-auto min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] leading-[18px] text-center">
                 {t.badge > 9 ? "9+" : t.badge}
               </span>
             )}
