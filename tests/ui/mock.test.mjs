@@ -1613,6 +1613,40 @@ try {
     ok(r5.errs.length === 0, "例外なし " + r5.errs.join("|"));
     await r5.close();
   });
+
+  await step("パソコンの広い画面：横いっぱいに使う（v15.48）", async () => {
+    const desk = async (st) => {
+      const p = await newPage(st);
+      await p.emulate({ viewport: { width: 1440, height: 900, deviceScaleFactor: 1, isMobile: false, hasTouch: false },
+        userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36" });
+      return p;
+    };
+    const navBox = (p, label) => p.evaluate((l) => { const n = document.querySelector(`nav[aria-label="${l}"]`); const r = n.getBoundingClientRect(); return { x: r.left, w: r.width, h: r.height }; }, label);
+    const c = await desk(makeState({ injuryDaysAgo: 20 }));
+    await coachLogin(c); await sleep(500);
+    const cn = await navBox(c, "指導者メニュー");
+    ok(cn.x === 0 && cn.w < 260 && cn.h > 600, "指導者：タブは画面の左に縦に並ぶ " + JSON.stringify(cn));
+    const cw = await c.evaluate(() => document.querySelector('[class*="lg:grid-cols-[340px_1fr]"]')?.getBoundingClientRect().width ?? 0);
+    ok(cw > 1000, "指導者：中身が横に広がる " + cw);
+    if (process.env.SHOT_DIR) await c.screenshot({ path: process.env.SHOT_DIR + "/desktop-coach.png" });
+    ok(await noOverflow(c) && c.errs.length === 0, "指導者：横にはみ出さない・例外なし " + c.errs.join("|"));
+    await c.close();
+    const p = await desk(makeState({ injuryDaysAgo: 20 }));
+    await playerLogin(p); await sleep(500);
+    const pn = await navBox(p, "選手メニュー");
+    ok(pn.x === 0 && pn.w < 260 && pn.h > 600, "選手：タブは画面の左に縦に並ぶ " + JSON.stringify(pn));
+    const pw = await p.evaluate(() => document.querySelector("h2")?.parentElement?.parentElement?.getBoundingClientRect().width ?? 0);
+    ok(pw > 700, "選手：スマホ幅より広く表示する " + pw);
+    if (process.env.SHOT_DIR) await p.screenshot({ path: process.env.SHOT_DIR + "/desktop-player.png" });
+    ok(await noOverflow(p) && p.errs.length === 0, "選手：横にはみ出さない・例外なし " + p.errs.join("|"));
+    await p.close();
+    // スマホ幅では今までどおり画面の下にタブ
+    const m = await newPage(makeState({ injuryDaysAgo: 20 }));
+    await playerLogin(m); await sleep(400);
+    const mn = await m.evaluate(() => { const r = document.querySelector('nav[aria-label="選手メニュー"]').getBoundingClientRect(); return { top: r.top, w: r.width }; });
+    ok(mn.w === 390 && mn.top > 700, "スマホ幅では今までどおり画面の下にタブ " + JSON.stringify(mn));
+    await m.close();
+  });
 } finally {
   try { await browser?.close(); } catch {}
   cleanup();
