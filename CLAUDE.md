@@ -54,6 +54,7 @@ const DISCLAIMER_SYMPTOM = "しびれ、安静時や夜間の痛み、練習中�
 - 指導者の「プロトコル」タブで追加でき、新しい組織には `default` の内容がコピーされる（v20）。
 - **慶應以外の組織**（作者の依頼 2026-12-12。外部のサッカーチームなど）：管理者画面（`/#admin`）の「組織の追加」で作る。
   v52 から、新しい組織には **`keiotf`（慶應）の**プロトコル・種目・ステップがコピーされる（`resprint_template_org()`。keiotf がなければ `default`）。ID は慶應の接頭辞を外した `新しい組織-proto-…`。
+  v53 から、管理者画面の「組織作成用リンク」で**1回だけ・7日間**使えるリンク（`/#signup=<32桁>`）を発行でき、受け取ったチームが自分でチーム名・組織ID・組織パスワード・指導者パスワードを決めて組織を作れる（`signup_create_org`。作った端末はそのまま組織に入る。コードは `resprint_private.org_signup_links`）。
   プロトコルの変更は**組織ごと**。慶應にあとから足したプロトコルは、管理者画面の各組織の「慶應の新しいプロトコルを取り込む」（`admin_import_protocols`）で追加できる（その組織にないものだけ。すでにあるプロトコルは書き換えない）。
 - 分類（BAMIC・損傷筋・部位）はハムストリング専用（`classificationScheme === "hamstring"`）。他のケガで分類が要るときは、そのケガ用の分類を別に用意する。
 - **短内転筋肉離れ**（v49・v15.43。作者の依頼 2026-12-12）：中身はハムストリング肉離れのプロトコルをそのままコピーした別のプロトコル（`…proto-adductor-brevis-10`）。
@@ -299,6 +300,7 @@ GitHub Actions の **「本番DBに反映」**（`.github/workflows/db-apply.yml
 | v20_org_template | **適用済み（2026-09-28）** | 新しい組織に `default` のプロトコル・種目・段階・Phase別メニューを自動コピー。`phase_menus` の Phase 上限を 5→20 |
 | v45_phase_advance_notice | **未適用（2026-12-05 に確認。作者の判断で当面は適用しない）** | 選手が次の PHASE に進んだら（`phase_advances` に行が入ったら）指導者へ「選手が次の PHASE に進みました」を送るトリガー。トリガーの追加だけ。戻し方はファイルの冒頭 |
 | v50_jiss_degree | **適用（2026-12-12）** | `jiss_grade` の制約を度つきの値に付け替え（`I`・`II-1`〜`III-3`、度なしの `II`/`III` も当面受け付ける）。制約だけ。戻し方はファイルの冒頭 |
+| v53_signup_links | **適用（2026-12-13）** | 組織作成用リンク：`resprint_private.org_signup_links`、`admin_signup_link_create/list/revoke`、`signup_check`、`signup_create_org`。組織を作る処理を `resprint_private.create_org` にまとめた（`admin_create_org` の中身は v52 と同じ）。追加と置き換えだけ。戻し方はファイルの冒頭 |
 | v52_outside_teams | **適用（2026-12-12）** | 写真・動画（`attachments` バケット）を非公開に（アプリは `useAttachmentUrl` で期限つきの URL をもらって出す。保存してある URL は書き換えない）。新しい組織のコピー元を keiotf に（`resprint_template_org`）、`admin_import_protocols`。戻し方はファイルの冒頭 |
 | v51_org_videos | **適用（2026-12-12）** | 慶應以外の組織を作る前に：種目の動画に `org_id` を追加し、共通の動画を書き換えられるのを管理者と `keiotf` だけに。ほかの組織は自分の組織だけの動画。追加と置き換えだけ。戻し方はファイルの冒頭 |
 | v49_adductor_jiss | **適用（2026-12-12）** | `players.jiss_grade`・`injuries.jiss_grade`、各組織の「短内転筋肉離れ」（ハムストリング肉離れのコピー・`classification_scheme='jiss'`）、同じ受傷の関数3つに JISS 分類の一致を追加、`player_return_days` に `jiss_grade` 列。戻し方はファイルの冒頭 |

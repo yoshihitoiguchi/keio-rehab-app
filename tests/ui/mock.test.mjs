@@ -89,6 +89,8 @@ function respond(st, url, method, body) {
   if (p.startsWith("/auth/v1/")) return {};
   if (p === "/rest/v1/rpc/org_login") return { id: "default", name: "テスト組織" };
   if (p === "/rest/v1/rpc/org_renew") return true;
+  if (p === "/rest/v1/rpc/signup_check") return st.signupCheck || { ok: true, expires_at: iso(new Date(Date.now() + 86400000)) };
+  if (p === "/rest/v1/rpc/signup_create_org") { st.signupArgs = json; return { id: json.p_id, name: json.p_name, copied: { protocols: 2, exercises: 62 }, coach_password_set: true }; }
   if (p.startsWith("/storage/v1/object/sign/attachments/")) return { signedURL: "/object/sign/attachments/" + p.split("/sign/attachments/")[1] + "?token=t" };
   if (p === "/rest/v1/rpc/coach_check") return { set: true, ok: json?.p_password === "coach" };
   if (p === "/rest/v1/rpc/terms_status") return st.terms ? { version: st.terms.version, body: st.terms.body, accepted: Boolean(st.termsAccepted) } : null;
@@ -1096,6 +1098,28 @@ try {
     await coachLogin(c2);
     ok(!(await c2.$('[data-testid="pain-jump"]')) && !(await c2.$('[data-testid="pain-jump-tile"]')), "上がり幅が2までなら印は出ない");
     await c2.close();
+  });
+
+  await step("組織作成用リンク（v53）", async () => {
+    const st = makeState({ injuryDaysAgo: 20 });
+    const p = await newPage(st);
+    await p.goto(BASE + "/#signup=0123456789abcdef0123456789abcdef", { waitUntil: "networkidle0" }); await sleep(800);
+    ok(!!(await p.$('[data-testid="org-signup"]')) && (await text(p)).includes("チームの組織を作る"), "リンクを開くと組織作成の画面が出る");
+    const inputs = await p.$$('[data-testid="org-signup"] input');
+    const vals = ["テストFC", "test-fc", "fc-pass-1234", "fc-pass-1234", "coach99", "coach99"];
+    for (let i = 0; i < vals.length; i++) await inputs[i].type(vals[i]);
+    await clickText(p, "組織を作る", "button"); await sleep(1200);
+    ok(st.signupArgs?.p_code === "0123456789abcdef0123456789abcdef" && st.signupArgs?.p_id === "test-fc" && st.signupArgs?.p_coach_password === "coach99", "入力した内容とリンクのコードで組織を作る " + JSON.stringify(st.signupArgs));
+    ok(!!(await p.$('[data-testid="signup-done"]')) && (await text(p)).includes("#join="), "作ったあと、メンバーに送る招待リンクが出る");
+    await clickText(p, "アプリを始める", "button"); await sleep(1500);
+    ok(!(await p.$('[data-testid="signup-done"]')) && !(await p.$('input[autocomplete="username"]')) && !(await p.evaluate(() => location.hash.includes("signup="))), "「アプリを始める」で、作った組織に入った状態になる");
+    await p.close();
+    const st2 = makeState({ injuryDaysAgo: 20 });
+    st2.signupCheck = { ok: false, reason: "used" };
+    const p2 = await newPage(st2);
+    await p2.goto(BASE + "/#signup=0123456789abcdef0123456789abcdef", { waitUntil: "networkidle0" }); await sleep(800);
+    ok((await text(p2)).includes("このリンクはすでに使われています"), "使用済みのリンクはその旨が出る");
+    await p2.close();
   });
 
   await step("表記の統一", async () => {
