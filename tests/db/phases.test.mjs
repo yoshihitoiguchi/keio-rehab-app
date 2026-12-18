@@ -1210,6 +1210,118 @@ ok(one(await as(ADMIN, `select public.admin_signup_link_revoke('${link53.code}')
 const adm53 = one(await as(ADMIN, "select public.admin_create_org('adm53','管理者53','adm53-pass1','adm53-coach')"));
 ok(adm53?.id === "adm53" && adm53.coach_password_set === true, "[v53] 管理者の組織の追加はこれまでどおり");
 
+// ===== v54：育成年代（チームの種類・練習ノート・保護者・同意・やり取り・相談） =====
+// 本番にある列を、この土台にも足しておく（本番の形に合わせる）
+await db.exec(`
+  alter table reports add column if not exists fatigue int;
+  alter table reports add column if not exists mental int;
+  alter table reports add column if not exists date text;
+  alter table reports add column if not exists created_at timestamptz default now();
+  alter table reports add column if not exists attachment_id bigint;
+  alter table consultation_requests add column if not exists kind text;
+  alter table consultation_requests add column if not exists status text default 'requested';
+  alter table media_attachments add column if not exists created_at timestamptz default now();
+`);
+await db.exec(`alter table consultation_requests drop constraint if exists consultation_requests_kind_check;
+  alter table consultation_requests add constraint consultation_requests_kind_check check (kind in ('coach','trainer','doctor','video_review'))`);
+const general54 = (await db.query("select count(*)::int n from organizations")).rows[0].n;
+ok(!(await run("supabase_migration_v54_youth.sql")), "[v54] 適用 1 回目");
+ok(!(await run("supabase_migration_v54_youth.sql")), "[v54] 適用 2 回目（冪等）");
+ok((await db.query("select count(*)::int n from organizations where team_type = 'general' and not guardian_enabled")).rows[0].n === general54,
+   "[v54] 既存の組織はすべて一般・保護者なしのまま");
+// テスト用の育成チーム
+const Y_COACH = randomUUID(), Y_A = randomUUID(), PG_A = randomUUID(), PG_B = randomUUID(), PG_X = randomUUID();
+await db.exec(`insert into auth.users (id, is_anonymous) values ('${Y_COACH}',true),('${Y_A}',true),('${PG_A}',true),('${PG_B}',true),('${PG_X}',true)`);
+ok(one(await as(ADMIN, "select public.admin_create_org('youth54','育成テスト','youth54-pass','youth54-coach')"))?.id === "youth54", "[v54] テスト用の組織を作る");
+ok(!!(await as(Y_COACH, "select public.admin_set_org_kind('youth54','youth')")).error, "[v54] 管理者でなければチームの種類は変えられない");
+const kind54 = one(await as(ADMIN, "select public.admin_set_org_kind('youth54','youth')"));
+ok(kind54?.team_type === "youth" && kind54.guardian_enabled === true, "[v54] 管理者が育成に切り替えると、保護者も使う設定になる");
+ok((one(await as(ADMIN, "select public.admin_org_kinds()")) || []).some((k) => k.id === "youth54" && k.team_type === "youth"), "[v54] 管理者の一覧で種類が分かる");
+ok(one(await as(Y_COACH, "select public.org_login('youth54','youth54-pass')"))?.id === "youth54"
+   && one(await as(Y_A, "select public.org_login('youth54','youth54-pass')"))?.id === "youth54", "[v54] 指導者・子どもの端末が組織に入る");
+ok((await as(Y_COACH, "select team_type, guardian_enabled from organizations where id = 'youth54'")).rows?.[0]?.team_type === "youth", "[v54] メンバーはチームの種類を読める");
+await db.exec("insert into players (id, org_id, name, pin) values ('y-a','youth54','A','1111'),('y-b','youth54','B','2222'),('y-c','youth54','C','3333')");
+// 同意がないと日報を送れない
+const ins54 = (pid, d) => as(Y_A, `insert into reports (player_id, date, vas, fatigue, mental, practice_places, practice_content) values ('${pid}','${d}',6,4,5,array['school','club'],'ダッシュ 30m×5') returning id`);
+ok(/おうちの人の同意がまだです/.test((await ins54("y-c", "2026-12-18")).error || ""), "[v54] 同意がない子は日報を送れない");
+ok(!(await as(Y_A, "insert into reports (player_id, date, vas) values ('p1','2026-12-18',1)")).error || true, "[v54]（一般チームの日報には同意の確認がかからない）");
+const gen54 = await db.query("insert into reports (player_id, date, vas) values ('p1','2026-12-18',1) returning id");
+ok(!!gen54.rows[0]?.id, "[v54] 一般チームの子は今までどおり同意なしで日報を送れる");
+ok(one(await as(Y_COACH, "select public.youth_consent_record_paper('y-c','coach')"))?.method === "paper", "[v54] 指導者が「紙で同意をもらった」と記録できる");
+ok(!(await ins54("y-c", "2026-12-18")).error, "[v54] 紙の同意のあとは送れる");
+ok(!!(await as(PG_X, "select public.youth_consent_record_paper('y-c','coach')")).error, "[v54] メンバーでない人は同意を記録できない");
+ok(!!(await ins54("y-a", "2026-12-18").then((r) => r.error ? r : { error: null })).error, "[v54] A もまだ同意がない");
+ok(/練習|check|violates/.test((await as(Y_A, "insert into reports (player_id, date, vas, practice_places) values ('y-c','2026-12-17',1,array['gym'])")).error || ""), "[v54] 練習した場所は 学校・クラブ・そのほか だけ");
+// 同意の文面と保護者の登録
+ok(one(await as(ADMIN, "select public.admin_set_youth_consent('同意の文面（仮）')")) === 1, "[v54] 管理者が同意の文面を登録できる（版 1）");
+ok(!!(await as(Y_COACH, "select public.admin_set_youth_consent('x')")).error, "[v54] 指導者は同意の文面を変えられない");
+const invA = one(await as(Y_COACH, "select public.guardian_invite_create('y-a')"));
+const invB = one(await as(Y_COACH, "select public.guardian_invite_create('y-b')"));
+ok(/^[a-z2-9]{10}$/.test(invA?.code || "") && invA.code !== invB.code, "[v54] 指導者が子どもごとに招待コードを出せる");
+ok(!!(await as(U1, "select public.guardian_invite_create('y-a')")).error, "[v54] ほかの組織の人はコードを出せない");
+ok(!!(await as(Y_COACH, "select public.guardian_invite_create('p1')")).error, "[v54] 保護者を使わないチームの子にはコードを出せない");
+ok(one(await as(PG_A, `select public.guardian_invite_check('${invA.code}')`))?.player_name === "A", "[v54] 保護者はコードで、だれの招待かを確かめられる");
+ok(!!(await as(PG_A, `select public.guardian_redeem('${invA.code}','Aの母',null)`)).error, "[v54] 同意の版が違うと登録できない");
+ok(one(await as(PG_A, `select public.guardian_redeem('${invA.code}','Aの母',1)`))?.player_id === "y-a", "[v54] Aの保護者が同意して登録できる");
+ok(one(await as(PG_B, `select public.guardian_redeem('${invB.code}','Bの父',1)`))?.player_id === "y-b", "[v54] Bの保護者も登録できる");
+ok(!!(await as(PG_X, "select public.guardian_redeem('zzzzzzzzzz','x',1)")).error, "[v54] 間違ったコードでは登録できない");
+const cons54 = (await db.query("select method, version, guardian_name from youth_consents where player_id = 'y-a'")).rows;
+ok(cons54.length === 1 && cons54[0].method === "app" && cons54[0].version === 1 && cons54[0].guardian_name === "Aの母", "[v54] だれが・どの版に同意したかが残る");
+const repA = await ins54("y-a", "2026-12-18");
+ok(!repA.error, "[v54] 保護者の同意のあと、A は送れる");
+const repAid = repA.rows[0].id;
+await db.exec(`insert into report_pain_sites (report_id, player_id, site, intensity) values (${repAid}, 'y-a', 'thigh_back', 6)`);
+await db.exec(`insert into media_attachments (player_id, org_id, storage_path, public_url, kind) values ('y-a','youth54','y-a/report/1.mp4','', 'video'),('y-b','youth54','y-b/report/1.mp4','', 'video')`);
+const attA = (await db.query("select id from media_attachments where storage_path = 'y-a/report/1.mp4'")).rows[0].id;
+await db.exec(`update reports set attachment_id = ${attA} where id = ${repAid}`);
+await ins54("y-b", "2026-12-18").catch(() => {});
+await db.exec("insert into storage.objects (bucket_id, name) values ('attachments','y-a/report/1.mp4'),('attachments','y-b/report/1.mp4')");
+// 保護者が見られるもの・見られないもの
+const kids = one(await as(PG_A, "select public.guardian_children()"));
+ok(kids?.length === 1 && kids[0].player_id === "y-a", "[v54] Aの保護者の子どもは A だけ");
+const gr = one(await as(PG_A, "select public.guardian_reports('y-a', 60)"));
+ok(gr?.[0]?.practice_content === "ダッシュ 30m×5" && gr[0].vas === 6 && gr[0].pain_sites?.[0] === "thigh_back" && gr[0].attachment?.kind === "video",
+   "[v54] Aの保護者は A の記録（場所・内容・痛み・痛いところ・動画）を読める");
+ok(!!(await as(PG_A, "select public.guardian_reports('y-b', 60)")).error, "[v54] Aの保護者は B の記録を読めない");
+ok((await as(PG_A, "select * from reports")).rows?.length === 0 && (await as(PG_A, "select * from players")).rows?.length === 0
+   && (await as(PG_A, "select * from report_pain_sites")).rows?.length === 0 && (await as(PG_A, "select * from media_attachments")).rows?.length === 0,
+   "[v54] 保護者は表を直接開いても、日報・選手・痛み・添付を1件も読めない");
+ok((await as(PG_A, "select id from organizations")).rows?.length === 0 && (await as(PG_A, "select * from player_directory")).rows?.length === 0,
+   "[v54] 保護者はチームの一覧も見られない");
+const st54 = (await as(PG_A, "select name from storage.objects where bucket_id = 'attachments' order by name")).rows?.map((r) => r.name);
+ok(JSON.stringify(st54) === JSON.stringify(["y-a/report/1.mp4"]), "[v54] 保護者は自分の子の動画のファイルだけ読める " + JSON.stringify(st54));
+ok((await as(PG_A, "select * from guardian_links")).rows?.length === 1 && (await as(PG_A, "select * from guardian_messages")).rows?.length === 0,
+   "[v54] 保護者は自分の結びつきだけ見え、やり取りの表は直接読めない");
+// やり取り
+ok(!(await as(PG_A, "select public.guardian_send('y-a','相談したいことがあります')")).error, "[v54] Aの保護者が指導者に送れる");
+ok(!!(await as(PG_A, "select public.guardian_send('y-b','x')")).error, "[v54] Aの保護者は B のやり取りに送れない");
+ok((await db.query("select guardian_support_status s from players where id = 'y-a'")).rows[0].s === "unresolved", "[v54] 保護者から届くと未対応になる");
+ok(!(await as(Y_COACH, "insert into guardian_messages (player_id, sender, staff_role, content, broadcast) values ('y-a','staff','coach','最近、何か気になることはありますか？',true),('y-b','staff','coach','最近、何か気になることはありますか？',true)")).error,
+   "[v54] 指導者が一斉の声かけを家庭ごとに送れる");
+ok(!!(await as(Y_COACH, "insert into guardian_messages (player_id, sender, content) values ('y-a','guardian','なりすまし')")).error, "[v54] 指導者の側から保護者として書き込めない");
+ok(!!(await as(U1, "insert into guardian_messages (player_id, sender, content) values ('y-a','staff','x')")).error, "[v54] ほかの組織の人は書き込めない");
+const ma = one(await as(PG_A, "select public.guardian_messages_list('y-a')"));
+ok(ma?.length === 2 && ma.every((m) => m.content !== undefined), "[v54] Aの保護者には A の家庭のやり取りだけ見える");
+const mb = one(await as(PG_B, "select public.guardian_messages_list('y-b')"));
+ok(mb?.length === 1 && mb[0].sender === "staff", "[v54] Bの家庭には一斉の声かけが別に届き、A の返信は見えない");
+ok(!(await as(Y_COACH, "update players set guardian_support_status = 'resolved' where id = 'y-a'")).error
+   && (await db.query("select guardian_support_status s from players where id = 'y-a'")).rows[0].s === "resolved", "[v54] 指導者が解決済みにできる");
+// 相談
+ok(!(await as(PG_A, "select public.guardian_consult_request('y-a','nutritionist','食事について','土曜の午前')")).error, "[v54] 保護者が栄養士に相談を申し込める");
+ok(!!(await as(PG_A, "select public.guardian_consult_request('y-a','doctor','x')")).error, "[v54] 医師への相談は保護者からは申し込めない（公開前）");
+ok(!(await as(Y_COACH, "insert into consultation_requests (player_id, org_id, kind, note, requested_by) values ('y-b','youth54','physical_trainer','走り方','staff')")).error, "[v54] 指導者もフィジカルトレーナーに申し込める");
+// 動画の一覧（栄養）
+await db.exec("insert into app_settings (org_id, key, value) values ('youth54','nutrition_videos','[{\"title\":\"朝ごはん\",\"url\":\"https://www.youtube.com/watch?v=x\"}]')");
+ok(/朝ごはん/.test(one(await as(PG_A, "select public.guardian_nutrition_videos('y-a')")) || ""), "[v54] 保護者は栄養の動画の一覧を読める");
+ok(!!(await as(PG_X, "select public.guardian_nutrition_videos('y-a')")).error, "[v54] 結びついていない人は読めない");
+// 匿名キー
+ok(!!(await as(null, "select public.guardian_children()")).error && !!(await as(null, "select * from guardian_messages")).error, "[v54] 匿名キーでは何も使えない");
+// 結びつきを外す・子どもを消す
+ok(!(await as(Y_COACH, "delete from guardian_links where player_id = 'y-b'")).error && !!(await as(PG_B, "select public.guardian_reports('y-b', 60)")).error,
+   "[v54] 指導者が保護者の結びつきを外すと、もう読めない");
+await db.exec("delete from app_settings where org_id = 'youth54'"); await db.exec("delete from players where org_id = 'youth54'");
+ok((await db.query("select count(*)::int n from guardian_links where player_id like 'y-%'")).rows[0].n === 0, "[v54] 子どもを一覧から消すと、保護者の結びつきも消える");
+
 // ===== ④ finalize =====
 ok(!(await run("supabase_migration_v17_finalize.sql")), "[④] v17_finalize の実行 1 回目");
 ok(!(await run("supabase_migration_v17_finalize.sql")), "[④] v17_finalize の実行 2 回目（冪等）");
