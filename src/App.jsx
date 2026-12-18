@@ -94,6 +94,7 @@ import {
   activeAlertsOf,
   healthyRank,
   teamWeekSummary,
+  DEFAULT_CONDITION_CRITERIA,
 } from "./lib/condition.js";
 
 // 組織ごとのコンディションの設定（記録する項目・基準・見守りの日数）。v15.40〜
@@ -372,7 +373,7 @@ function errText(err) {
 
 // 画面右上に表示するビルド識別子。
 // デプロイが反映されているかを一目で確認するためのもの。
-const APP_BUILD = "v15.48";
+const APP_BUILD = "v15.49";
 // 種目の動画の「共通の動画」を書き換えられる組織（v51。ほかの組織の指導者が登録した動画は、その組織にだけ出る）
 const VIDEO_MASTER_ORG = "keiotf";
 
@@ -780,6 +781,8 @@ function normalizePlayer(row) {
     baselineDistanceM: row.baseline_distance_m ?? null,
     supportStatus: row.support_status || "unresolved",
     supportAssigneeRole: row.support_assignee_role || null,
+    // v54：保護者とのやり取りの未対応／解決済み（null＝まだやり取りがない）
+    guardianSupportStatus: row.guardian_support_status || null,
     reports: (row.reports || [])
       .slice()
       .sort((a, b) => new Date(a.created_at) - new Date(b.created_at))
@@ -810,6 +813,10 @@ function normalizePlayer(row) {
         enteredBy: r.entered_by ?? null,
         enteredByRole: r.entered_by_role ?? null,
         painSites: Object.fromEntries((r.report_pain_sites || []).map((x) => [x.site, x.intensity])),
+        // v54：育成の練習ノート（練習した場所・内容）と添付（動画）
+        practicePlaces: Array.isArray(r.practice_places) ? r.practice_places : [],
+        practiceContent: r.practice_content ?? "",
+        attachmentId: r.attachment_id ?? null,
       })),
     messages: (row.messages || [])
       .slice()
@@ -1400,6 +1407,23 @@ function RehabApp() {
   const [coachLoading, setCoachLoading] = useState(false);
 
   const [myPlayer, setMyPlayer] = useState(null);
+  // v54：チームの種類（育成／一般）。列がない DB・読めないときは一般
+  const [teamKind, setTeamKind] = useState({ teamType: "general", guardianEnabled: false });
+  const loadTeamKind = async (orgId) => {
+    try {
+      const rows = await sbSelect("organizations", `?id=eq.${encodeURIComponent(orgId)}&select=team_type,guardian_enabled`);
+      const r = rows?.[0];
+      setTeamKind({ teamType: r?.team_type === "youth" ? "youth" : "general", guardianEnabled: Boolean(r?.guardian_enabled) });
+    } catch {
+      setTeamKind({ teamType: "general", guardianEnabled: false });
+    }
+  };
+  // v54：保護者の画面（招待リンク #family=… で開かれたとき、または保護者として登録済みの端末）
+  const [familyCode, setFamilyCode] = useState(() => readFamilyCodeFromUrl());
+  const [guardianMode, setGuardianMode] = useState(() => Boolean(readFamilyCodeFromUrl()) || (!readSession(ORG_SESSION_KEY) && hasGuardianSession()));
+  useEffect(() => {
+    clearFamilyFromUrl();
+  }, []);
   // コンディションの設定（v47。表がない DB・読めないときは控えの値）
   const [conditionRow, setConditionRow] = useState(null);
   const conditionSettings = useMemo(() => normalizeConditionSettings(conditionRow), [conditionRow]);
@@ -1442,6 +1466,7 @@ function RehabApp() {
       setPlayerDirectory(dirRows);
       setPhaseMenus(menuRows.map(normalizeMenu));
       loadConditionSettings(orgId);
+      loadTeamKind(orgId);
     } catch (err) {
       setLoadError(errText(err));
     } finally {
@@ -1562,7 +1587,20 @@ function RehabApp() {
     setSlots([]);
     setPlayerDirectory([]);
     setPhaseMenus([]);
+    setTeamKind({ teamType: "general", guardianEnabled: false });
   };
+
+  if (guardianMode) {
+    return (
+      <GuardianApp
+        initialCode={familyCode}
+        onExit={() => {
+          setFamilyCode(null);
+          setGuardianMode(false);
+        }}
+      />
+    );
+  }
 
   if (signupCode) {
     return (
@@ -1591,12 +1629,14 @@ function RehabApp() {
           setInvite(null);
           setOrg(next);
         }}
+        onGuardian={() => setGuardianMode(true)}
       />
     );
   }
 
   return (
     <ConditionSettingsContext.Provider value={{ ...conditionSettings, reload: () => loadConditionSettings(org.id), setRow: setConditionRow }}>
+    <TeamKindContext.Provider value={teamKind}>
     <div className="min-h-screen bg-slate-100 flex flex-col print:bg-white print:block">
       <header className="bg-slate-900 text-white sticky top-0 z-20 shadow-md print:hidden safe-top safe-x">
         <div className="max-w-6xl lg:max-w-none mx-auto flex items-center justify-between gap-2 px-3 sm:px-4 lg:px-6 pb-3">
@@ -1701,6 +1741,7 @@ function RehabApp() {
         )}
       </main>
     </div>
+    </TeamKindContext.Provider>
     </ConditionSettingsContext.Provider>
   );
 }
@@ -2309,7 +2350,15 @@ function OrgManager({ onBack }) {
     setLoading(true);
     try {
       const rows = await sbRpc("admin_list_orgs");
-      setOrgs(rows || []);
+      // v54：チームの種類（関数がない DB では出さない）
+      let kinds = null;
+      try {
+        kinds = await sbRpc("admin_org_kinds");
+      } catch {
+        kinds = null;
+      }
+      const byId = Object.fromEntries((kinds || []).map((k) => [k.id, k]));
+      setOrgs((rows || []).map((o) => (kinds ? { ...o, team_type: byId[o.id]?.team_type || "general", guardian_enabled: Boolean(byId[o.id]?.guardian_enabled) } : o)));
     } catch (err) {
       setError(errText(err));
     } finally {
@@ -2319,6 +2368,22 @@ function OrgManager({ onBack }) {
   useEffect(() => {
     load();
   }, []);
+
+  // v54：チームの種類（一般 ⇔ 育成）。育成にすると保護者も使う
+  const toggleTeamType = async (o) => {
+    const next = o.team_type === "youth" ? "general" : "youth";
+    const ok = await askConfirm(`${o.name} を「${next === "youth" ? "育成（小・中）" : "一般"}」にしますか？`, {
+      body: next === "youth" ? "練習ノート・保護者の画面に切り替わります。" : "今までの画面に戻ります。記録は消えません。",
+      okLabel: "切り替える",
+    });
+    if (!ok) return;
+    try {
+      const res = await sbRpc("admin_set_org_kind", { p_org_id: o.id, p_team_type: next, p_guardian_enabled: null });
+      setOrgs((prev) => prev.map((x) => (x.id === o.id ? { ...x, team_type: res.team_type, guardian_enabled: res.guardian_enabled } : x)));
+    } catch (err) {
+      setError(errText(err));
+    }
+  };
 
   const handleCreate = async () => {
     setError(null);
@@ -2648,6 +2713,17 @@ function OrgManager({ onBack }) {
                     )}
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5 sm:justify-end sm:max-w-[60%]">
+                    {o.team_type && (
+                      <button
+                        onClick={() => toggleTeamType(o)}
+                        className={`text-xs font-bold rounded-lg px-2.5 py-2 border ${
+                          o.team_type === "youth" ? "border-green-300 bg-green-50 text-green-700" : "border-slate-200 bg-white text-slate-600"
+                        }`}
+                        data-testid={`org-kind-${o.id}`}
+                      >
+                        {o.team_type === "youth" ? "育成（小・中）" : "一般"}
+                      </button>
+                    )}
                     <button
                       onClick={() => toggleSecrets(o)}
                       className="text-xs font-bold text-blue-700 border border-blue-200 rounded-lg px-2.5 py-2 bg-blue-50"
@@ -3027,7 +3103,7 @@ function InstallGate({ orgId, player, onSkip }) {
   );
 }
 
-function OrgLogin({ onAuthed, invite }) {
+function OrgLogin({ onAuthed, invite, onGuardian }) {
   // 'org' | 'admin' | 'admin-panel'。#admin で開いたときは管理者ログインから
   const [screen, setScreen] = useState(() => (isAdminHash() ? "admin" : "org"));
   const [orgCode, setOrgCode] = useState("");
@@ -3209,6 +3285,16 @@ function OrgLogin({ onAuthed, invite }) {
         {busy && <Loader2 size={14} className="animate-spin" />}
         ログイン
       </button>
+      {onGuardian && (
+        <button
+          type="button"
+          onClick={onGuardian}
+          className="w-full mt-4 min-h-[44px] text-sm text-slate-600 underline"
+          data-testid="guardian-entry"
+        >
+          保護者の方はこちら（招待コード）
+        </button>
+      )}
     </LoginShell>
   );
 }
@@ -3720,6 +3806,7 @@ function CoachDashboard({
   setPhaseMenus,
 }) {
   const [installSkip, setInstallSkip] = useState(() => installSkipped());
+  const isYouth = useIsYouth();
   // 画面下のタブ（選手画面と同じ形）。読み込み直しても同じタブに戻る
   const COACH_TAB_KEY = "resprint.coachTab";
   const [subTab, setSubTabState] = useState(() => {
@@ -3747,7 +3834,8 @@ function CoachDashboard({
       (p.sos ||
         pendingConsultations(p).length > 0 ||
         p.messages.some((m) => m.sender === "player" && !m.isRead) ||
-        (meetingAlertLevel(p, slots) === "yellow" && !upcomingMeeting(p, slots)))
+        (meetingAlertLevel(p, slots) === "yellow" && !upcomingMeeting(p, slots)) ||
+        p.guardianSupportStatus === "unresolved")
   ).length;
   useEffect(() => {
     setIconBadge(attention);
@@ -3811,6 +3899,7 @@ function CoachDashboard({
           <NotifyToggle orgId={orgId} role="coach" />
           <MeetingUrlSetting orgId={orgId} />
           <ConditionSettingsCard orgId={orgId} />
+          {isYouth && <NutritionVideosSetting orgId={orgId} />}
           <ExportCard players={coachPlayers} protocols={masterProtocols} loading={coachLoading} />
           <CoachSettings orgId={orgId} />
           {/* 免責文は「その他」の一番下に、常に同じ文面で出す */}
@@ -5405,11 +5494,13 @@ function PlayerManagement({ orgId, masterProtocols, coachPlayers, setCoachPlayer
   const [error, setError] = useState(null);
   const conditionSettings = useConditionSettings();
 
+  const isYouth = useIsYouth();
   const injuredPlayers = coachPlayers.filter((p) => isInjured(p));
   const healthyPlayers = coachPlayers.filter((p) => !isInjured(p));
   // 怪我人がいない組織（コンディション管理だけのチーム）では、最初から「怪我をしていない人」を開く
   const listView = listViewState || (injuredPlayers.length === 0 && healthyPlayers.length > 0 ? "healthy" : "injured");
-  const visiblePlayers = listView === "injured" ? injuredPlayers : healthyPlayers;
+  // 育成チーム：怪我の有無に関係なく、全員を1つの一覧に（v54）
+  const visiblePlayers = isYouth ? coachPlayers : listView === "injured" ? injuredPlayers : healthyPlayers;
   const today = todayStr();
   const healthyInfo = (p) => {
     const status = conditionStatusOf(p, conditionSettings.monitoringDays);
@@ -5706,6 +5797,19 @@ function PlayerManagement({ orgId, masterProtocols, coachPlayers, setCoachPlayer
     />
     <UnrepliedReports players={coachPlayers} onOpen={openUnreplied} />
     <div className="grid grid-cols-1 lg:grid-cols-[340px_1fr] 2xl:grid-cols-[400px_1fr] gap-6 print:block">
+      {isYouth ? (
+        <YouthTeamList
+          players={coachPlayers}
+          selectedId={selectedId}
+          onSelect={(id) => {
+            setSelectedId(id);
+            setFocus(null);
+            if (window.matchMedia("(max-width: 1023px)").matches) {
+              setTimeout(() => detailRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+            }
+          }}
+        />
+      ) : (
       <div className="bg-white rounded-xl border border-slate-200 overflow-hidden h-fit print:hidden">
         <div className="flex border-b border-slate-200">
           <button
@@ -5923,6 +6027,7 @@ function PlayerManagement({ orgId, masterProtocols, coachPlayers, setCoachPlayer
         )}
         {listView === "healthy" && <TeamWeekSummaryCard players={healthyPlayers} />}
       </div>
+      )}
 
       <div ref={detailRef} className="scroll-mt-20">
         {selectedPlayer && (
@@ -6221,6 +6326,10 @@ function ConditionLatestCard({ player, setCoachPlayers, protocol, orgId }) {
 
 // 指導者：怪我を登録する（怪我人ではない選手だけ）。登録するとプロトコルの PHASE 1 から始まる
 function InjuryStartCard({ player, protocols, setCoachPlayers }) {
+  const isYouth = useIsYouth();
+  // 育成チーム：主治医の診断と運動療法の許可を確かめてから登録する（9月の指示書の開始条件。v54）
+  const [doctorOk, setDoctorOk] = useState(false);
+  const [exerciseOk, setExerciseOk] = useState(false);
   const [open, setOpen] = useState(false);
   const [protocolId, setProtocolId] = useState("");
   const [injuryDate, setInjuryDate] = useState(todayStr());
@@ -6231,6 +6340,10 @@ function InjuryStartCard({ player, protocols, setCoachPlayers }) {
     setError(null);
     if (!protocolId) {
       setError("プロトコルを選んでください");
+      return;
+    }
+    if (isYouth && !(doctorOk && exerciseOk)) {
+      setError("主治医の診断と、運動療法の許可を確かめてから登録してください");
       return;
     }
     const name = list.find((p) => p.id === protocolId)?.name || "";
@@ -6260,7 +6373,7 @@ function InjuryStartCard({ player, protocols, setCoachPlayers }) {
     <div className="bg-white rounded-xl border border-slate-200 p-5" data-testid="injury-start">
       <button onClick={() => setOpen((v) => !v)} className="w-full flex items-center justify-between text-sm font-bold text-slate-700">
         <span className="flex items-center gap-1.5">
-          <Plus size={16} className="text-blue-600" /> 怪我を登録する
+          <Plus size={16} className="text-blue-600" /> {isYouth ? "怪我として登録する" : "怪我を登録する"}
         </span>
         {open ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
       </button>
@@ -6289,10 +6402,22 @@ function InjuryStartCard({ player, protocols, setCoachPlayers }) {
               className="mt-1 w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
             />
           </label>
+          {isYouth && (
+            <div className="space-y-1.5" data-testid="injury-doctor-checks">
+              <label className="flex items-start gap-2 text-sm text-slate-700">
+                <input type="checkbox" checked={doctorOk} onChange={(e) => setDoctorOk(e.target.checked)} className="mt-0.5 w-5 h-5" />
+                主治医の診断を受けている
+              </label>
+              <label className="flex items-start gap-2 text-sm text-slate-700">
+                <input type="checkbox" checked={exerciseOk} onChange={(e) => setExerciseOk(e.target.checked)} className="mt-0.5 w-5 h-5" />
+                主治医から運動療法の許可が出ている
+              </label>
+            </div>
+          )}
           {error && <p className="text-xs text-red-500">{error}</p>}
           <button
             onClick={submit}
-            disabled={busy}
+            disabled={busy || (isYouth && !(doctorOk && exerciseOk))}
             className="w-full py-2.5 rounded-lg bg-blue-600 text-white text-sm font-bold disabled:bg-slate-300"
           >
             {busy ? "登録中..." : "登録する"}
@@ -6340,7 +6465,15 @@ function PlayerDetailPanel({
   const report = latestReport(player);
   const hasProtocol = !!(player.protocolId && protocol);
   const injuredNow = isInjured(player);
-  const detailTabs = DETAIL_TABS.filter((t) => hasProtocol || (t.key !== "gate" && t.key !== "menu"));
+  const isYouth = useIsYouth();
+  const detailTabs = isYouth
+    ? [
+        { key: "note", label: "練習ノート" },
+        { key: "family", label: "保護者" },
+        ...DETAIL_TABS.filter((t) => t.key !== "report" && (hasProtocol || (t.key !== "gate" && t.key !== "menu"))),
+      ]
+    : DETAIL_TABS.filter((t) => hasProtocol || (t.key !== "gate" && t.key !== "menu"));
+  const firstTab = isYouth ? "note" : "report";
   const focusReportId = focus && focus.playerId === player.id ? focus.reportId : null;
   const phaseInfo = protocol?.phases[player.currentPhase - 1];
 
@@ -6349,10 +6482,10 @@ function PlayerDetailPanel({
   const avg = protocol ? computeAvgRecoveryFromPlayers(allPlayers, player, protocol) : null;
 
   // 詳細の中のタブ。選手を切り替えたら「日報」に戻す
-  const [dtab, setDtab] = useState("report");
-  useEffect(() => setDtab("report"), [player.id]);
+  const [dtab, setDtab] = useState(firstTab);
+  useEffect(() => setDtab(firstTab), [player.id, firstTab]);
   useEffect(() => {
-    if (focus) setDtab("report");
+    if (focus) setDtab(firstTab);
   }, [focus]);
   const unreadChat = player.messages.filter((m) => m.sender === "player" && !m.isRead).length;
 
@@ -6513,7 +6646,9 @@ function PlayerDetailPanel({
           ))}
         </div>
 
-        {dtab === "report" && (
+        {dtab === "note" && isYouth && <YouthNotesPanel player={player} />}
+        {dtab === "family" && isYouth && <YouthFamilyPanel orgId={orgId} player={player} setCoachPlayers={setCoachPlayers} />}
+        {dtab === "report" && !isYouth && (
           <>
           {hasProtocol && <MeetingReminder player={player} slots={slots} viewer="staff" />}
 
@@ -8024,6 +8159,7 @@ function PlayerMode({
   myPlayer,
   setMyPlayer,
 }) {
+  const isYouth = useIsYouth();
   if (!myPlayer) {
     return (
       <PlayerLogin
@@ -8034,6 +8170,15 @@ function PlayerMode({
         setMyPlayer={setMyPlayer}
       />
     );
+  }
+
+  const logout = () => {
+    disablePush(sbRpc, "player").catch(() => {});
+    writeSession(PLAYER_SESSION_KEY, null);
+    setMyPlayer(null);
+  };
+  if (isYouth) {
+    return <YouthPlayerHome orgId={orgId} player={myPlayer} setMyPlayer={setMyPlayer} onLogout={logout} />;
   }
 
   return (
@@ -13175,5 +13320,1373 @@ function CumulativeMenuPanel({ player, protocol, readOnly, onChanged }) {
 
       {error && <p className="text-xs text-red-500">{error}</p>}
     </div>
+  );
+}
+
+// ==================================================================
+// 育成年代（小・中学生）（v15.49・v54。作者の指示書 2026-12-18）
+//   ・チームの種類（organizations.team_type）が 'youth' のときだけ、ここの画面を出す。一般チームは今のまま。
+//   ・アプリは判定しない。痛みは一覧で行の色を変えて目立たせるだけ。注記は入力に関係なく常に出す。
+//   ・保護者は組織のメンバーにしない。招待コードでその子とだけ結びつき、読むのは guardian_* の関数だけ。
+//   ・未確定（作者に確認）：目立たせる条件・痛いところの選択肢・動画の上限・通知の方法・子どもが保護者のやり取りを見るか・
+//     同意の本文・相談の有料化と医師への相談の公開。下の YOUTH_* は仮の値。
+// ==================================================================
+const TeamKindContext = React.createContext({ teamType: "general", guardianEnabled: false });
+function useTeamKind() {
+  return React.useContext(TeamKindContext);
+}
+function useIsYouth() {
+  return useTeamKind().teamType === "youth";
+}
+
+const YOUTH_PLACES = [
+  { key: "school", label: "学校" },
+  { key: "club", label: "クラブ" },
+  { key: "other", label: "そのほか" },
+];
+// 痛いところ（仮。作者に確認する）
+const YOUTH_PAIN_SITES = [
+  { key: "y_ankle", label: "足首" },
+  { key: "y_shin", label: "すね" },
+  { key: "y_knee", label: "ひざ" },
+  { key: "y_thigh_front", label: "もも（前）" },
+  { key: "y_thigh_back", label: "もも（裏）" },
+  { key: "y_hip_back", label: "腰・おしり" },
+  { key: "y_other", label: "そのほか" },
+];
+const YOUTH_PAIN_LABELS = Object.fromEntries(YOUTH_PAIN_SITES.map((s) => [s.key, s.label]));
+// 今日の気分（顔のボタンは絵文字を使ってよい例外）
+const YOUTH_MOODS = [
+  { value: 1, face: "😣", label: "つらい" },
+  { value: 2, face: "😟", label: "いまいち" },
+  { value: 3, face: "😐", label: "ふつう" },
+  { value: 4, face: "🙂", label: "いい感じ" },
+  { value: 5, face: "😄", label: "にっこり" },
+];
+// 動画の上限（仮。作者に確認する）。保存期間は今の添付と同じ90日
+const YOUTH_VIDEO_MAX_SECONDS = 60;
+const YOUTH_VIDEO_MAX_BYTES = 50 * 1024 * 1024;
+// 常に出す注記（入力に関係なく出す）
+const YOUTH_NOTICE_CHILD = "痛みが強いときや続くときは、練習を休んで、おうちの人や指導者に伝えよう。";
+const YOUTH_NOTICE_GUARDIAN =
+  "アプリは診断をしません。医師への相談でも、診断や薬の処方は行いません。痛みが強いとき・続くときは練習を休み、医療機関を受診してください。";
+const YOUTH_NOTICE_VIDEO = "自分だけが映るように撮ろう。学校で撮るときは、学校の決まりを守ろう。";
+const YOUTH_NOTICE_DOCTOR = "医師への相談でも、診断や薬の処方は行いません。";
+const CONSULT_TARGETS = [
+  { key: "nutritionist", label: "栄養士" },
+  { key: "physical_trainer", label: "フィジカルトレーナー" },
+  // 医師（doctor）は、作者が公開を決めるまで出さない（09-24 の方針のまま）
+];
+const CONSULT_LABELS = { nutritionist: "栄養士", physical_trainer: "フィジカルトレーナー", doctor: "医師", coach: "コーチ", trainer: "トレーナー", video_review: "動画評価" };
+
+const placesText = (places) =>
+  (places || []).map((k) => YOUTH_PLACES.find((p) => p.key === k)?.label || k).join("・");
+const painSitesText = (sites) => (sites || []).map((k) => YOUTH_PAIN_LABELS[k] || k).join("・");
+const moodOf = (v) => YOUTH_MOODS.find((m) => m.value === Number(v)) || null;
+const shortDate = (d) => (d ? `${Number(String(d).slice(5, 7))}/${Number(String(d).slice(8, 10))}` : "");
+
+// 一覧で目立たせる条件（組織のコンディションの設定の「痛み」の値をそのまま使う。行の色を変えるだけ）
+function youthPainFlag(player, criteria, today = todayStr()) {
+  const reports = player.reports || [];
+  const todays = reports.filter((r) => r.date === today);
+  const t = todays[todays.length - 1] || null;
+  const c = criteria || DEFAULT_CONDITION_CRITERIA;
+  let hit = false;
+  if (t && c.pain_min?.on && Number(t.vas) >= Number(c.pain_min.value)) hit = true;
+  if (c.pain_days?.on) {
+    const byDate = new Map(reports.map((r) => [r.date, r]));
+    let n = 0;
+    const d = new Date();
+    for (let i = 0; i < 60; i++) {
+      const r = byDate.get(localDateStr(d));
+      if (!r || Number(r.vas) < Number(c.pain_days.min)) break;
+      n++;
+      d.setDate(d.getDate() - 1);
+    }
+    if (n >= Number(c.pain_days.days)) hit = true;
+  }
+  return { today: t, hit };
+}
+
+// 同意の記録（子どもごと）
+function useYouthConsent(playerId) {
+  const [state, setState] = useState({ loading: true, rows: [] });
+  const load = async () => {
+    try {
+      const rows = await sbSelect(
+        "youth_consents",
+        `?player_id=eq.${encodeURIComponent(playerId)}&select=id,method,version,guardian_name,recorded_by_role,created_at&order=created_at.desc`
+      );
+      setState({ loading: false, rows: rows || [] });
+    } catch {
+      setState({ loading: false, rows: [], failed: true });
+    }
+  };
+  useEffect(() => {
+    if (playerId) load();
+  }, [playerId]);
+  return { ...state, reload: load };
+}
+
+// 動画の長さを確かめる（読めない端末では確かめずに通す）
+function videoDurationOf(file) {
+  return new Promise((resolve) => {
+    try {
+      const v = document.createElement("video");
+      v.preload = "metadata";
+      const url = URL.createObjectURL(file);
+      const done = (val) => {
+        URL.revokeObjectURL(url);
+        resolve(val);
+      };
+      v.onloadedmetadata = () => done(Number.isFinite(v.duration) ? v.duration : null);
+      v.onerror = () => done(null);
+      setTimeout(() => done(null), 5000);
+      v.src = url;
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+function YouthVideoPicker({ playerId, orgId, value, onChange }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const inputRef = React.useRef(null);
+  const pick = async (e) => {
+    const file = e.target.files?.[0];
+    if (inputRef.current) inputRef.current.value = "";
+    if (!file) return;
+    setError(null);
+    if (!file.type.startsWith("video/")) {
+      setError("動画を選んでください");
+      return;
+    }
+    if (file.size > YOUTH_VIDEO_MAX_BYTES) {
+      setError(`動画は${formatBytes(YOUTH_VIDEO_MAX_BYTES)}までです`);
+      return;
+    }
+    const sec = await videoDurationOf(file);
+    if (sec && sec > YOUTH_VIDEO_MAX_SECONDS + 0.5) {
+      setError(`動画は${YOUTH_VIDEO_MAX_SECONDS}秒までにしよう`);
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await uploadAttachment(file, { playerId, orgId, context: "report" });
+      onChange(res);
+    } catch (err) {
+      setError(errText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="space-y-2" data-testid="youth-video">
+      <p className="text-[11px] text-slate-500 leading-relaxed" data-testid="youth-video-notice">{YOUTH_NOTICE_VIDEO}</p>
+      <input ref={inputRef} type="file" accept="video/*" onChange={pick} className="hidden" />
+      {value ? (
+        <div className="space-y-1">
+          <AttachmentPreview url={value.url} kind="video" />
+          <button type="button" onClick={() => onChange(null)} className="text-xs text-slate-500 underline min-h-[36px]">
+            動画をはずす
+          </button>
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => inputRef.current?.click()}
+          disabled={busy}
+          className="w-full min-h-[44px] rounded-xl border-2 border-dashed border-slate-300 text-sm text-slate-500 flex items-center justify-center gap-1.5 disabled:opacity-40"
+        >
+          <Video size={16} /> {busy ? "アップロード中..." : "動画をつける（なくてもいい）"}
+        </button>
+      )}
+      {error && <p className="text-xs text-red-500">{error}</p>}
+    </div>
+  );
+}
+
+function ChoiceChip({ on, onClick, children, testId }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={on}
+      data-testid={testId}
+      className={`min-h-[44px] px-4 rounded-full text-sm font-bold border-2 ${
+        on ? "border-blue-600 bg-blue-50 text-blue-700" : "border-slate-200 text-slate-500 bg-white"
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
+function ScaleButtons({ value, onChange, testId, label }) {
+  return (
+    <div className="grid grid-cols-11 gap-1" role="group" aria-label={label} data-testid={testId}>
+      {Array.from({ length: 11 }, (_, i) => (
+        <button
+          key={i}
+          type="button"
+          onClick={() => onChange(i)}
+          aria-pressed={value === i}
+          className={`h-10 rounded-lg text-sm font-bold border ${
+            value === i ? "bg-blue-600 text-white border-blue-600" : "bg-white text-slate-600 border-slate-200"
+          }`}
+        >
+          {i}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// 子どもの練習ノート（1人1日1件。その日のうちは直せる）
+function YouthNoteForm({ orgId, player, onSaved, guardianCount }) {
+  const consent = useYouthConsent(player.id);
+  const today = todayStr();
+  const existing = (player.reports || []).filter((r) => r.date === today).slice(-1)[0] || null;
+  const [places, setPlaces] = useState(existing?.practicePlaces || []);
+  const [content, setContent] = useState(existing?.practiceContent || "");
+  const [pain, setPain] = useState(existing ? Number(existing.vas ?? 0) : null);
+  const [sites, setSites] = useState(existing ? Object.keys(existing.painSites || {}) : []);
+  const [fatigue, setFatigue] = useState(existing ? existing.fatigue ?? null : null);
+  const [mood, setMood] = useState(existing ? existing.mental ?? null : null);
+  const [video, setVideo] = useState(null);
+  const [keepVideo, setKeepVideo] = useState(Boolean(existing?.attachmentId));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const [sent, setSent] = useState(false);
+
+  const togglePlace = (k) => setPlaces((p) => (p.includes(k) ? p.filter((x) => x !== k) : [...p, k]));
+  const toggleSite = (k) => setSites((p) => (p.includes(k) ? p.filter((x) => x !== k) : [...p, k]));
+  const noConsent = !consent.loading && consent.rows.length === 0;
+  const missing = [];
+  if (!places.length) missing.push("練習した場所");
+  if (pain === null) missing.push("痛み");
+  if (pain > 0 && !sites.length) missing.push("痛いところ");
+  if (fatigue === null) missing.push("疲れ");
+  if (!mood) missing.push("今日の気分");
+
+  const submit = async () => {
+    setError(null);
+    if (missing.length) {
+      setError(`${missing.join("・")}をえらんでね`);
+      return;
+    }
+    setBusy(true);
+    try {
+      const row = {
+        player_id: player.id,
+        date: today,
+        practice_places: places,
+        practice_content: content.trim() || null,
+        vas: pain,
+        fatigue,
+        mental: mood,
+        entered_by: "self",
+        ...(video ? { attachment_id: video.id } : keepVideo ? {} : { attachment_id: null }),
+      };
+      let saved;
+      if (existing?.id) {
+        [saved] = await sbUpdate("reports", existing.id, row);
+        await sb(`report_pain_sites?report_id=eq.${encodeURIComponent(existing.id)}`, { method: "DELETE", prefer: "return=minimal" });
+      } else {
+        [saved] = await sbInsert("reports", row);
+      }
+      const siteRows = pain > 0 ? sites : [];
+      if (saved?.id && siteRows.length) {
+        await sbInsert(
+          "report_pain_sites",
+          siteRows.map((site) => ({ report_id: saved.id, player_id: player.id, site, intensity: pain }))
+        );
+      }
+      const normalized = normalizePlayer({
+        id: player.id,
+        reports: [{ ...row, ...(saved || {}), report_pain_sites: siteRows.map((site) => ({ site, intensity: pain })) }],
+      }).reports[0];
+      onSaved?.(normalized, existing?.id || null);
+      setSent(true);
+      setVideo(null);
+      setKeepVideo(Boolean(normalized.attachmentId));
+    } catch (err) {
+      setError(errText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const section = "py-4 border-t border-slate-100 space-y-2";
+  const title = "text-sm font-bold text-slate-700";
+  return (
+    <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm" data-testid="youth-note-form">
+      <p className="text-base font-bold text-slate-800 mb-1">今日の練習ノート</p>
+      <p className="text-xs text-slate-600 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-3" data-testid="youth-child-notice">
+        {YOUTH_NOTICE_CHILD}
+      </p>
+      {noConsent && (
+        <p className="text-sm font-bold text-amber-800 bg-amber-100 rounded-lg px-3 py-3 mb-3" data-testid="youth-no-consent">
+          おうちの人の同意がまだです
+        </p>
+      )}
+      {sent && (
+        <div className="bg-green-50 border border-green-200 rounded-xl px-4 py-3 mb-3 space-y-0.5" data-testid="youth-sent">
+          <p className="text-sm font-bold text-green-700 flex items-center gap-1.5">
+            <CheckCircle2 size={16} /> 指導者に届きました
+          </p>
+          {guardianCount > 0 && <p className="text-xs text-green-700">おうちの人も見られます</p>}
+        </div>
+      )}
+      {existing && !sent && <p className="text-[11px] text-slate-500 mb-2">今日の分は送ってあります。直して送りなおせます。</p>}
+
+      <div className={section}>
+        <p className={title}>どこで練習した？</p>
+        <div className="flex flex-wrap gap-2">
+          {YOUTH_PLACES.map((p) => (
+            <ChoiceChip key={p.key} on={places.includes(p.key)} onClick={() => togglePlace(p.key)} testId={`youth-place-${p.key}`}>
+              {p.label}
+            </ChoiceChip>
+          ))}
+        </div>
+      </div>
+      <div className={section}>
+        <p className={title}>練習の内容</p>
+        <textarea
+          value={content}
+          onChange={(e) => setContent(e.target.value.slice(0, 500))}
+          rows={2}
+          placeholder="学校：ダッシュ 30m×5、体幹／クラブ：スタート練習"
+          className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm"
+          data-testid="youth-content"
+        />
+      </div>
+      <div className={section}>
+        <p className={title}>痛み <span className="text-xs font-normal text-slate-500">0＝なし　10＝とても痛い</span></p>
+        <ScaleButtons value={pain} onChange={setPain} testId="youth-pain" label="痛み" />
+        {pain > 0 && (
+          <div className="pt-2 space-y-2">
+            <p className={title}>痛いところ</p>
+            <div className="flex flex-wrap gap-2">
+              {YOUTH_PAIN_SITES.map((s) => (
+                <ChoiceChip key={s.key} on={sites.includes(s.key)} onClick={() => toggleSite(s.key)} testId={`youth-site-${s.key}`}>
+                  {s.label}
+                </ChoiceChip>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+      <div className={section}>
+        <p className={title}>疲れ <span className="text-xs font-normal text-slate-500">0＝ぜんぜん　10＝とても</span></p>
+        <ScaleButtons value={fatigue} onChange={setFatigue} testId="youth-fatigue" label="疲れ" />
+      </div>
+      <div className={section}>
+        <p className={title}>今日の気分</p>
+        <div className="grid grid-cols-5 gap-1.5" data-testid="youth-mood">
+          {YOUTH_MOODS.map((m) => (
+            <button
+              key={m.value}
+              type="button"
+              onClick={() => setMood(m.value)}
+              aria-pressed={mood === m.value}
+              aria-label={m.label}
+              className={`h-14 rounded-xl text-2xl border-2 ${mood === m.value ? "border-blue-600 bg-blue-50" : "border-slate-200 bg-white"}`}
+            >
+              {m.face}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className={section}>
+        <p className={title}>動画</p>
+        {keepVideo && !video ? (
+          <div className="flex items-center gap-3 text-xs text-slate-600">
+            <span className="flex items-center gap-1"><Video size={14} /> 動画をつけてあります</span>
+            <button type="button" onClick={() => setKeepVideo(false)} className="underline min-h-[36px]">
+              はずす・とりなおす
+            </button>
+          </div>
+        ) : (
+          <YouthVideoPicker playerId={player.id} orgId={orgId} value={video} onChange={setVideo} />
+        )}
+      </div>
+      {error && <p className="text-sm text-red-600 mb-2" data-testid="youth-error">{error}</p>}
+      <button
+        type="button"
+        onClick={submit}
+        disabled={busy || noConsent || consent.loading}
+        className="sticky bottom-[72px] lg:bottom-4 w-full min-h-[52px] rounded-xl bg-blue-600 text-white text-base font-bold disabled:opacity-40 shadow-lg"
+        data-testid="youth-submit"
+      >
+        {busy ? "送っています..." : "送る"}
+      </button>
+    </div>
+  );
+}
+
+// 練習ノートの1件（子ども・指導者・保護者で共通。読むだけ）
+function YouthNoteRow({ report, attachmentUrl, attachmentKind }) {
+  const mood = moodOf(report.mental);
+  const sites = Array.isArray(report.painSites) ? report.painSites : Object.keys(report.painSites || {});
+  return (
+    <li className="px-4 py-3 space-y-1" data-testid="youth-note-row">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-sm font-bold text-slate-700">{shortDate(report.date)}</p>
+        <p className="text-xs text-slate-500">{placesText(report.practicePlaces)}</p>
+      </div>
+      {report.practiceContent && <p className="text-sm text-slate-700 whitespace-pre-wrap break-words">{report.practiceContent}</p>}
+      <p className="text-xs text-slate-600 flex flex-wrap gap-x-3 gap-y-0.5">
+        <span>痛み {report.vas ?? "-"}{sites.length ? `（${painSitesText(sites)}）` : ""}</span>
+        <span>疲れ {report.fatigue ?? "-"}</span>
+        {mood && <span>気分 {mood.face}</span>}
+      </p>
+      {attachmentUrl && <AttachmentPreview url={attachmentUrl} kind={attachmentKind || "video"} />}
+    </li>
+  );
+}
+
+// 添付の URL（media_attachments）をまとめて読む（指導者・子ども。保護者は guardian_reports が返す）
+function useAttachmentMap(ids) {
+  const key = (ids || []).filter(Boolean).sort().join(",");
+  const [map, setMap] = useState({});
+  useEffect(() => {
+    if (!key) {
+      setMap({});
+      return;
+    }
+    let active = true;
+    sbSelect("media_attachments", `?id=in.(${key})&select=id,public_url,kind`)
+      .then((rows) => active && setMap(Object.fromEntries((rows || []).map((r) => [r.id, r]))))
+      .catch(() => active && setMap({}));
+    return () => {
+      active = false;
+    };
+  }, [key]);
+  return map;
+}
+
+function YouthNotesList({ reports, emptyText = "まだ記録がありません", limit = 30 }) {
+  const list = (reports || []).slice().sort((a, b) => String(b.date).localeCompare(String(a.date)) || (b.id || 0) - (a.id || 0)).slice(0, limit);
+  const atts = useAttachmentMap(list.map((r) => r.attachmentId));
+  if (!list.length) return <p className="text-sm text-slate-400 text-center py-6">{emptyText}</p>;
+  return (
+    <ul className="divide-y divide-slate-100" data-testid="youth-notes">
+      {list.map((r) => (
+        <YouthNoteRow key={r.id || r.date} report={r} attachmentUrl={atts[r.attachmentId]?.public_url} attachmentKind={atts[r.attachmentId]?.kind} />
+      ))}
+    </ul>
+  );
+}
+
+function NutritionVideoList({ videos }) {
+  const list = (videos || []).filter((v) => v && safeHref(v.url));
+  if (!list.length) return <p className="text-sm text-slate-400 text-center py-6">まだ動画がありません</p>;
+  return (
+    <ul className="space-y-3" data-testid="nutrition-videos">
+      {list.map((v, i) => {
+        const url = safeHref(v.url);
+        const embed = getYouTubeEmbedUrl(url);
+        return (
+          <li key={i} className="bg-white rounded-xl border border-slate-200 p-3 space-y-2">
+            <p className="text-sm font-bold text-slate-700">{v.title || "動画"}</p>
+            {embed ? (
+              <div className="aspect-video rounded-lg overflow-hidden bg-black">
+                <iframe src={embed} title={v.title || "動画"} className="w-full h-full" allowFullScreen />
+              </div>
+            ) : (
+              <a href={url} target="_blank" rel="noreferrer" className="text-sm text-blue-600 underline break-all">
+                動画を開く
+              </a>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+function parseNutritionVideos(text) {
+  try {
+    const v = JSON.parse(text || "[]");
+    return Array.isArray(v) ? v.filter((x) => x && typeof x.url === "string") : [];
+  } catch {
+    return [];
+  }
+}
+function useOrgNutritionVideos(orgId) {
+  const [videos, setVideos] = useState([]);
+  const load = async () => {
+    try {
+      const rows = await sbSelect("app_settings", `?org_id=eq.${encodeURIComponent(orgId)}&key=eq.nutrition_videos&select=value`);
+      setVideos(parseNutritionVideos(rows?.[0]?.value));
+    } catch {
+      setVideos([]);
+    }
+  };
+  useEffect(() => {
+    if (orgId) load();
+  }, [orgId]);
+  return { videos, setVideos, reload: load };
+}
+
+// 子どもの画面（育成チーム）。PHASE・GATE・プロトコルは出さない
+function YouthPlayerHome({ orgId, player, setMyPlayer, onLogout }) {
+  const [tab, setTab] = useState("note");
+  const { videos } = useOrgNutritionVideos(orgId);
+  const [guardianCount, setGuardianCount] = useState(0);
+  useEffect(() => {
+    sbSelect("guardian_links", `?player_id=eq.${encodeURIComponent(player.id)}&select=id`)
+      .then((rows) => setGuardianCount((rows || []).length))
+      .catch(() => setGuardianCount(0));
+  }, [player.id]);
+  useEffect(() => {
+    refreshPush(sbRpc, { orgId, role: "player", playerId: player.id });
+  }, [orgId, player.id]);
+  const onSaved = (report, replacedId) => {
+    setMyPlayer((prev) =>
+      prev
+        ? {
+            ...prev,
+            reports: replacedId ? prev.reports.map((r) => (r.id === replacedId ? report : r)) : [...prev.reports, report],
+          }
+        : prev
+    );
+  };
+  const tabs = [
+    { key: "note", label: "練習ノート", icon: Pencil },
+    { key: "history", label: "きろく", icon: History },
+    { key: "food", label: "栄養", icon: Youtube },
+    { key: "more", label: "その他", icon: MoreHorizontal },
+  ];
+  return (
+    <div className="max-w-md mx-auto px-4 pt-4 pb-28 lg:max-w-4xl lg:pl-60 lg:pb-10" data-testid="youth-player-home">
+      <nav className="fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 safe-nav lg:inset-x-auto lg:left-0 lg:top-0 lg:w-52 lg:z-10 lg:bg-white lg:border-t-0 lg:border-r lg:pt-[88px]">
+        <BottomTabs tabs={tabs} active={tab} onChange={(t) => { setTab(t); window.scrollTo(0, 0); }} />
+      </nav>
+      <p className="text-sm font-bold text-slate-600 mb-3">{player.name} さん</p>
+      {tab === "note" && <YouthNoteForm key={player.id} orgId={orgId} player={player} onSaved={onSaved} guardianCount={guardianCount} />}
+      {tab === "history" && (
+        <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+          <p className="px-4 pt-4 pb-2 text-sm font-bold text-slate-700">これまでの練習ノート</p>
+          <YouthNotesList reports={player.reports} />
+        </div>
+      )}
+      {tab === "food" && (
+        <div className="space-y-3">
+          <p className="text-sm font-bold text-slate-700">栄養の動画</p>
+          <NutritionVideoList videos={videos} />
+        </div>
+      )}
+      {tab === "more" && (
+        <div className="space-y-4">
+          <NotifyToggle orgId={orgId} role="player" playerId={player.id} />
+          <button onClick={onLogout} className="w-full min-h-[48px] rounded-xl border border-slate-300 bg-white text-sm font-bold text-slate-600 flex items-center justify-center gap-1.5">
+            <LogOut size={16} /> ログアウト
+          </button>
+          <p className="text-center text-[11px] text-slate-400">{APP_BUILD}</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------- 指導者：育成チームの一覧 ----------
+function YouthTeamList({ players, selectedId, onSelect }) {
+  const settings = useConditionSettings();
+  const today = todayStr();
+  const rows = players
+    .map((p) => {
+      const f = youthPainFlag(p, settings.criteria, today);
+      return { p, ...f, group: f.hit ? 0 : f.today ? 2 : 1 };
+    })
+    .sort((a, b) => a.group - b.group || a.p.name.localeCompare(b.p.name, "ja"));
+  const recorded = rows.filter((r) => r.today).length;
+  const c = settings.criteria || {};
+  return (
+    <div className="bg-white rounded-xl border border-slate-200 overflow-hidden h-fit print:hidden" data-testid="youth-team-list">
+      <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
+        <p className="text-sm font-bold text-slate-700">チームの子ども ({players.length})</p>
+        <p className="text-xs text-slate-500">今日の記録 {recorded}/{players.length}</p>
+      </div>
+      <ul className="divide-y divide-slate-100">
+        {rows.map(({ p, today: t, hit }) => (
+          <li key={p.id}>
+            <button
+              type="button"
+              onClick={() => onSelect(p.id)}
+              data-testid={`youth-row-${p.id}`}
+              data-flag={hit ? "1" : "0"}
+              className={`w-full text-left px-4 py-3 flex items-start justify-between gap-2 ${
+                hit ? "bg-red-50 border-l-4 border-red-400" : selectedId === p.id ? "bg-blue-50" : "hover:bg-slate-50"
+              }`}
+            >
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-slate-800">{p.name}</p>
+                {t ? (
+                  <p className="text-xs text-slate-500 truncate">
+                    {placesText(t.practicePlaces)}
+                    {t.practiceContent ? `　${t.practiceContent.slice(0, 24)}${t.practiceContent.length > 24 ? "…" : ""}` : ""}
+                  </p>
+                ) : (
+                  <p className="text-xs font-bold text-slate-400">記録なし</p>
+                )}
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                {p.guardianSupportStatus === "unresolved" && (
+                  <span className="bg-red-600 text-white text-[10px] font-bold px-2 py-0.5 rounded-full">保護者 未対応</span>
+                )}
+                {t?.attachmentId && <Video size={14} className="text-slate-500" aria-label="動画あり" />}
+                {t && <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">痛み {t.vas}</span>}
+              </div>
+            </button>
+          </li>
+        ))}
+        {!rows.length && <li className="px-4 py-6 text-sm text-slate-400 text-center">子どもが登録されていません</li>}
+      </ul>
+      <div className="px-4 py-3 border-t border-slate-100 space-y-1">
+        <p className="text-[11px] text-slate-500">
+          赤い行：
+          {[c.pain_min?.on && `痛み ${c.pain_min.value} 以上`, c.pain_days?.on && `痛み（${c.pain_days.min} 以上）が ${c.pain_days.days} 日続く`]
+            .filter(Boolean)
+            .join("／") || "目安なし"}
+        </p>
+        <p className="text-[11px] text-slate-500 leading-relaxed">{DISCLAIMER_MAIN}</p>
+      </div>
+      <GuardianBroadcastBox players={players} />
+    </div>
+  );
+}
+
+// 指導者：保護者への一斉の声かけ（家庭ごとに別々に届く）
+function GuardianBroadcastBox({ players }) {
+  const staffRole = useStaffRole();
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("最近、何か気になることはありますか？");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  const send = async () => {
+    setMsg(null);
+    const body = text.trim();
+    if (!body) return;
+    setBusy(true);
+    try {
+      const ids = players.map((p) => p.id);
+      const links = ids.length
+        ? await sbSelect("guardian_links", `?player_id=in.(${ids.map(encodeURIComponent).join(",")})&select=player_id`)
+        : [];
+      const targets = [...new Set((links || []).map((l) => l.player_id))];
+      if (!targets.length) {
+        setMsg("保護者が登録されている子どもがいません");
+        return;
+      }
+      const ok = await askConfirm(`${targets.length} 家庭に送りますか？`, { body: "家庭ごとに別々に届きます。", okLabel: "送る" });
+      if (!ok) return;
+      await sbInsert(
+        "guardian_messages",
+        targets.map((pid) => ({ player_id: pid, sender: "staff", staff_role: staffRole || null, content: body, broadcast: true }))
+      );
+      setMsg(`${targets.length} 家庭に送りました`);
+    } catch (err) {
+      setMsg(errText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="border-t border-slate-200 px-4 py-3" data-testid="guardian-broadcast">
+      <button onClick={() => setOpen((v) => !v)} className="w-full flex items-center justify-between text-sm font-bold text-slate-700 min-h-[36px]">
+        <span className="flex items-center gap-1.5"><Megaphone size={15} className="text-blue-600" /> 保護者に一斉に声をかける</span>
+        {open ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+      </button>
+      {open && (
+        <div className="mt-2 space-y-2">
+          <textarea value={text} onChange={(e) => setText(e.target.value)} rows={3} className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
+          <button onClick={send} disabled={busy} className="w-full min-h-[44px] rounded-lg bg-blue-600 text-white text-sm font-bold disabled:opacity-40">
+            {busy ? "送っています..." : "送る"}
+          </button>
+          {msg && <p className="text-xs text-slate-600">{msg}</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// 指導者：子どもの練習ノート（選手詳細の「練習ノート」タブ）
+function YouthNotesPanel({ player }) {
+  return (
+    <div className="bg-white rounded-xl border border-slate-200 overflow-hidden" data-testid="youth-notes-panel">
+      <p className="px-4 pt-4 pb-2 text-sm font-bold text-slate-700">練習ノート</p>
+      <YouthNotesList reports={player.reports} limit={60} />
+    </div>
+  );
+}
+
+// 指導者：同意・保護者・保護者とのやり取り・相談（選手詳細の「保護者」タブ）
+function YouthFamilyPanel({ orgId, player, setCoachPlayers }) {
+  const staffRole = useStaffRole();
+  const consent = useYouthConsent(player.id);
+  const [links, setLinks] = useState([]);
+  const [invite, setInvite] = useState(null);
+  const [messages, setMessages] = useState([]);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const load = async () => {
+    try {
+      const [l, m] = await Promise.all([
+        sbSelect("guardian_links", `?player_id=eq.${encodeURIComponent(player.id)}&select=id,display_name,created_at&order=created_at.asc`),
+        sbSelect("guardian_messages", `?player_id=eq.${encodeURIComponent(player.id)}&select=*&order=created_at.asc`),
+      ]);
+      setLinks(l || []);
+      setMessages(m || []);
+    } catch (err) {
+      setError(errText(err));
+    }
+  };
+  useEffect(() => {
+    setInvite(null);
+    setError(null);
+    load();
+    const t = setInterval(load, 15000);
+    return () => clearInterval(t);
+  }, [player.id]);
+
+  const recordPaper = async () => {
+    const ok = await askConfirm("紙で同意をもらったと記録しますか？", { okLabel: "記録する" });
+    if (!ok) return;
+    try {
+      await sbRpc("youth_consent_record_paper", { p_player_id: player.id, p_role: staffRole || null });
+      consent.reload();
+    } catch (err) {
+      setError(errText(err));
+    }
+  };
+  const makeInvite = async () => {
+    try {
+      setInvite(await sbRpc("guardian_invite_create", { p_player_id: player.id }));
+    } catch (err) {
+      setError(errText(err));
+    }
+  };
+  const unlink = async (l) => {
+    const ok = await askConfirm(`${l.display_name} の登録を外しますか？`, { body: "外すと、この子の記録を見られなくなります。", okLabel: "外す" });
+    if (!ok) return;
+    try {
+      await sbDelete("guardian_links", l.id);
+      load();
+    } catch (err) {
+      setError(errText(err));
+    }
+  };
+  const send = async () => {
+    const body = text.trim();
+    if (!body) return;
+    setBusy(true);
+    try {
+      await sbInsert("guardian_messages", { player_id: player.id, sender: "staff", staff_role: staffRole || null, content: body });
+      setText("");
+      load();
+    } catch (err) {
+      setError(errText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const setStatus = async (status) => {
+    try {
+      await sbUpdate("players", player.id, { guardian_support_status: status });
+      setCoachPlayers((prev) => prev.map((p) => (p.id === player.id ? { ...p, guardianSupportStatus: status } : p)));
+    } catch (err) {
+      setError(errText(err));
+    }
+  };
+  const inviteUrl = invite ? `${window.location.origin}/#family=${invite.code}` : "";
+  const latestConsent = consent.rows[0];
+  const card = "bg-white rounded-xl border border-slate-200 p-5 space-y-3";
+  return (
+    <div className="space-y-4" data-testid="youth-family-panel">
+      {error && <p className="text-xs text-red-500">{error}</p>}
+      <div className={card}>
+        <p className="text-sm font-bold text-slate-700">保護者の同意</p>
+        {consent.loading ? (
+          <p className="text-xs text-slate-400">読み込み中</p>
+        ) : latestConsent ? (
+          <p className="text-sm text-green-700" data-testid="consent-status">
+            同意あり：{latestConsent.method === "paper" ? "紙" : `アプリ（${latestConsent.guardian_name || "保護者"}）`}・
+            {new Date(latestConsent.created_at).toLocaleDateString("ja-JP")}
+            {latestConsent.version ? `・第${latestConsent.version}版` : ""}
+          </p>
+        ) : (
+          <p className="text-sm font-bold text-amber-700" data-testid="consent-status">まだ同意がありません。この子は練習ノートを送れません。</p>
+        )}
+        {!consent.loading && (
+          <button onClick={recordPaper} className="min-h-[40px] px-4 rounded-lg border border-slate-300 text-sm font-bold text-slate-700" data-testid="consent-paper">
+            紙で同意をもらった
+          </button>
+        )}
+      </div>
+
+      <div className={card}>
+        <p className="text-sm font-bold text-slate-700">保護者</p>
+        {links.length ? (
+          <ul className="space-y-1">
+            {links.map((l) => (
+              <li key={l.id} className="flex items-center justify-between text-sm">
+                <span>{l.display_name}</span>
+                <button onClick={() => unlink(l)} className="text-xs text-slate-500 underline min-h-[36px]">登録を外す</button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-xs text-slate-500">まだ登録がありません</p>
+        )}
+        {invite ? (
+          <div className="bg-slate-50 rounded-lg p-3 space-y-1" data-testid="guardian-invite">
+            <p className="text-xs text-slate-500">招待コード（14日間）</p>
+            <p className="text-xl font-mono font-bold tracking-widest text-slate-800">{invite.code}</p>
+            <p className="text-[11px] text-slate-500 break-all">{inviteUrl}</p>
+            <button
+              onClick={() => navigator.clipboard?.writeText(`${player.name} さんの保護者の方へ\nRE:SPRINT の登録はこちらから：${inviteUrl}\n招待コード：${invite.code}`).catch(() => {})}
+              className="min-h-[36px] px-3 rounded-lg border border-slate-300 text-xs font-bold text-slate-600"
+            >
+              案内の文をコピー
+            </button>
+          </div>
+        ) : (
+          <button onClick={makeInvite} className="min-h-[40px] px-4 rounded-lg bg-blue-600 text-white text-sm font-bold" data-testid="guardian-invite-create">
+            保護者の招待コードを出す
+          </button>
+        )}
+      </div>
+
+      <div className={card}>
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-sm font-bold text-slate-700">保護者とのやり取り</p>
+          {player.guardianSupportStatus && (
+            <div className="flex gap-1">
+              {["unresolved", "resolved"].map((s) => (
+                <button
+                  key={s}
+                  onClick={() => setStatus(s)}
+                  className={`min-h-[32px] px-2.5 rounded-full text-[11px] font-bold border ${
+                    player.guardianSupportStatus === s
+                      ? s === "resolved" ? "bg-green-600 text-white border-green-600" : "bg-red-600 text-white border-red-600"
+                      : "border-slate-300 text-slate-500"
+                  }`}
+                  data-testid={`guardian-status-${s}`}
+                >
+                  {s === "resolved" ? "解決済み" : "未対応"}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        <ul className="space-y-2 max-h-80 overflow-y-auto" data-testid="guardian-thread">
+          {messages.map((m) => (
+            <li key={m.id} className={`flex ${m.sender === "staff" ? "justify-end" : "justify-start"}`}>
+              <div className={`max-w-[85%] rounded-2xl px-3 py-2 text-sm ${m.sender === "staff" ? "bg-blue-600 text-white" : "bg-slate-100 text-slate-800"}`}>
+                <p className="whitespace-pre-wrap break-words">{m.content}</p>
+                <p className={`text-[10px] mt-0.5 ${m.sender === "staff" ? "text-blue-100" : "text-slate-400"}`}>
+                  {m.sender === "staff" ? CHAT_STAFF_ROLE_LABELS[m.staff_role] || "指導者" : m.guardian_name || "保護者"}{" "}
+                  {new Date(m.created_at).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+                </p>
+              </div>
+            </li>
+          ))}
+          {!messages.length && <li className="text-xs text-slate-400">まだやり取りはありません</li>}
+        </ul>
+        <div className="flex gap-2">
+          <textarea value={text} onChange={(e) => setText(e.target.value)} rows={2} className="flex-1 border border-slate-300 rounded-lg px-3 py-2 text-sm" aria-label="保護者へのメッセージ" />
+          <button onClick={send} disabled={busy || !text.trim()} className="shrink-0 min-h-[44px] px-4 rounded-lg bg-blue-600 text-white text-sm font-bold disabled:opacity-40">
+            送る
+          </button>
+        </div>
+      </div>
+
+      <ConsultRequestForm
+        title="個別相談を申し込む"
+        onSubmit={async ({ kind, note, preferred }) => {
+          await sbInsert("consultation_requests", {
+            org_id: orgId,
+            player_id: player.id,
+            kind,
+            note,
+            status: "requested",
+            requested_by: "staff",
+            preferred_time: preferred || null,
+          });
+        }}
+      />
+    </div>
+  );
+}
+
+function ConsultRequestForm({ title, onSubmit, polite = true }) {
+  const [open, setOpen] = useState(false);
+  const [kind, setKind] = useState("nutritionist");
+  const [note, setNote] = useState("");
+  const [preferred, setPreferred] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  const submit = async () => {
+    setMsg(null);
+    if (!note.trim()) {
+      setMsg("相談したいことを入力してください");
+      return;
+    }
+    setBusy(true);
+    try {
+      await onSubmit({ kind, note: note.trim(), preferred: preferred.trim() });
+      setNote("");
+      setPreferred("");
+      setMsg("申し込みました。日程は担当から連絡します。");
+    } catch (err) {
+      setMsg(errText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="bg-white rounded-xl border border-slate-200 p-5" data-testid="consult-request">
+      <button onClick={() => setOpen((v) => !v)} className="w-full flex items-center justify-between text-sm font-bold text-slate-700 min-h-[36px]">
+        <span className="flex items-center gap-1.5"><Stethoscope size={15} className="text-blue-600" /> {title}</span>
+        {open ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+      </button>
+      {open && (
+        <div className="mt-3 space-y-2">
+          <div className="flex flex-wrap gap-2">
+            {CONSULT_TARGETS.map((t) => (
+              <ChoiceChip key={t.key} on={kind === t.key} onClick={() => setKind(t.key)} testId={`consult-${t.key}`}>
+                {t.label}
+              </ChoiceChip>
+            ))}
+          </div>
+          <textarea value={note} onChange={(e) => setNote(e.target.value.slice(0, 1000))} rows={3} placeholder="相談したいこと" className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
+          <input value={preferred} onChange={(e) => setPreferred(e.target.value.slice(0, 200))} placeholder="希望の日時（なくてもかまいません）" className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
+          <button onClick={submit} disabled={busy} className="w-full min-h-[44px] rounded-lg bg-blue-600 text-white text-sm font-bold disabled:opacity-40">
+            {busy ? "送っています..." : "申し込む"}
+          </button>
+          {msg && <p className="text-xs text-slate-600">{msg}</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// 指導者の「その他」：栄養の動画の一覧（app_settings の nutrition_videos。育成チームだけ）
+function NutritionVideosSetting({ orgId }) {
+  const { videos, setVideos } = useOrgNutritionVideos(orgId);
+  const [open, setOpen] = useState(false);
+  const [title, setTitle] = useState("");
+  const [url, setUrl] = useState("");
+  const [msg, setMsg] = useState(null);
+  const save = async (next) => {
+    setMsg(null);
+    try {
+      await sbUpsert("app_settings", { org_id: orgId, key: "nutrition_videos", value: JSON.stringify(next) }, "org_id,key");
+      setVideos(next);
+    } catch (err) {
+      setMsg(errText(err));
+    }
+  };
+  const add = async () => {
+    if (!safeHref(url.trim())) {
+      setMsg("https:// で始まる URL を貼り付けてください");
+      return;
+    }
+    await save([...videos, { title: title.trim() || "栄養の動画", url: url.trim() }]);
+    setTitle("");
+    setUrl("");
+  };
+  return (
+    <div className="bg-white rounded-xl border border-slate-200 p-5" data-testid="nutrition-setting">
+      <button onClick={() => setOpen((v) => !v)} className="w-full flex items-center justify-between text-sm font-bold text-slate-700 min-h-[36px]">
+        <span className="flex items-center gap-1.5"><Youtube size={15} className="text-red-600" /> 栄養の動画（{videos.length}）</span>
+        {open ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+      </button>
+      {open && (
+        <div className="mt-3 space-y-2">
+          <ul className="space-y-1">
+            {videos.map((v, i) => (
+              <li key={i} className="flex items-center justify-between gap-2 text-sm">
+                <span className="truncate">{v.title}</span>
+                <button onClick={() => save(videos.filter((_, j) => j !== i))} className="text-xs text-slate-500 underline min-h-[36px] shrink-0">削除</button>
+              </li>
+            ))}
+          </ul>
+          <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="題名" className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
+          <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://www.youtube.com/watch?v=..." className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
+          <button onClick={add} className="w-full min-h-[40px] rounded-lg bg-blue-600 text-white text-sm font-bold">追加する</button>
+          {msg && <p className="text-xs text-red-500">{msg}</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ==================================================================
+// 保護者の画面（組織のメンバーにはならない。読むのは guardian_* の関数だけ）
+// ==================================================================
+const GUARDIAN_SESSION_KEY = "resprint.guardian";
+function readFamilyCodeFromUrl() {
+  if (typeof window === "undefined") return null;
+  const m = window.location.hash.match(/^#family=([a-z2-9]{6,20})$/i);
+  return m ? m[1].toLowerCase() : null;
+}
+function clearFamilyFromUrl() {
+  try {
+    if (/^#family=/.test(window.location.hash)) window.history.replaceState(null, "", window.location.pathname + window.location.search);
+  } catch {
+    // そのままでも動く
+  }
+}
+function hasGuardianSession() {
+  try {
+    return window.localStorage.getItem(GUARDIAN_SESSION_KEY) === "1" && hasAuthSession();
+  } catch {
+    return false;
+  }
+}
+function setGuardianSession(on) {
+  try {
+    if (on) window.localStorage.setItem(GUARDIAN_SESSION_KEY, "1");
+    else window.localStorage.removeItem(GUARDIAN_SESSION_KEY);
+  } catch {
+    // 覚えられなくても、その場は使える
+  }
+}
+
+function GuardianShell({ children, onExit }) {
+  return (
+    <div className="min-h-screen bg-slate-100 flex flex-col" data-testid="guardian-app">
+      <header className="bg-slate-900 text-white sticky top-0 z-20 shadow-md safe-top safe-x">
+        <div className="max-w-2xl mx-auto flex items-center justify-between gap-2 px-4 pb-3">
+          <span className="flex items-center gap-2 font-bold tracking-tight text-lg">
+            <Flame className="text-orange-400" size={22} /> RE:SPRINT
+            <span className="text-slate-400 font-normal text-xs">保護者</span>
+          </span>
+          {onExit && (
+            <button onClick={onExit} className="p-2.5 -mr-2 rounded-full text-slate-400 hover:text-white" aria-label="ログアウト">
+              <LogOut size={16} />
+            </button>
+          )}
+        </div>
+      </header>
+      <main className="flex-1 safe-bottom safe-x">{children}</main>
+    </div>
+  );
+}
+
+function GuardianNotice() {
+  return (
+    <p className="text-[11px] text-slate-600 leading-relaxed bg-slate-100 border border-slate-200 rounded-xl p-3" data-testid="guardian-notice">
+      {YOUTH_NOTICE_GUARDIAN}
+    </p>
+  );
+}
+
+// 招待コードで登録（同意を読んで、その子と結びつく）
+function GuardianJoin({ initialCode, onJoined, onCancel }) {
+  const [code, setCode] = useState(initialCode || "");
+  const [checked, setChecked] = useState(null); // { player_name, org_name }
+  const [consent, setConsent] = useState(null);
+  const [name, setName] = useState("");
+  const [agree, setAgree] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const check = async (c = code) => {
+    setError(null);
+    const v = String(c || "").trim().toLowerCase();
+    if (!v) {
+      setError("招待コードを入力してください");
+      return;
+    }
+    setBusy(true);
+    try {
+      await ensureAnonymousSession();
+      const res = await sbRpc("guardian_invite_check", { p_code: v });
+      if (!res?.ok) {
+        setError(res?.reason === "expired" ? "この招待コードは期限が切れています。指導者に新しいコードをもらってください。" : "この招待コードは使えません。");
+        return;
+      }
+      setChecked(res);
+      setConsent(await sbRpc("youth_consent_current"));
+    } catch (err) {
+      setError(errText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  useEffect(() => {
+    if (initialCode) check(initialCode);
+  }, []);
+  const join = async () => {
+    setError(null);
+    if (!agree) {
+      setError("同意の内容を読んで、チェックを入れてください");
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await sbRpc("guardian_redeem", {
+        p_code: code.trim().toLowerCase(),
+        p_name: name.trim() || null,
+        p_consent_version: consent?.version ?? null,
+      });
+      setGuardianSession(true);
+      onJoined(res?.player_id);
+    } catch (err) {
+      setError(errText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="max-w-md mx-auto px-4 py-6 space-y-4" data-testid="guardian-join">
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+        <p className="text-base font-bold text-slate-800">保護者の登録</p>
+        {!checked ? (
+          <>
+            <input
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              placeholder="招待コード"
+              autoCapitalize="none"
+              className="w-full border border-slate-300 rounded-lg px-3 py-3 text-lg font-mono tracking-widest"
+              data-testid="guardian-code"
+            />
+            <button onClick={() => check()} disabled={busy} className="w-full min-h-[48px] rounded-xl bg-blue-600 text-white font-bold disabled:opacity-40">
+              {busy ? "確認しています..." : "次へ"}
+            </button>
+          </>
+        ) : (
+          <>
+            <p className="text-sm text-slate-700">
+              {checked.org_name} の <span className="font-bold">{checked.player_name}</span> さんの保護者として登録します。
+            </p>
+            <div className="border border-slate-200 rounded-lg p-3 max-h-64 overflow-y-auto text-sm text-slate-700 whitespace-pre-wrap" data-testid="guardian-consent-text">
+              {consent?.body || "同意の文面は準備中です。指導者から受け取った書面の内容をご確認ください。"}
+            </div>
+            <label className="flex items-start gap-2 text-sm text-slate-700">
+              <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} className="mt-1 w-5 h-5" data-testid="guardian-agree" />
+              内容を読み、子どもの記録（体の情報と動画を含む）をアプリで扱うことに同意します。
+            </label>
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value.slice(0, 40))}
+              placeholder="お名前（例：母）"
+              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+              data-testid="guardian-name"
+            />
+            <button onClick={join} disabled={busy} className="w-full min-h-[48px] rounded-xl bg-blue-600 text-white font-bold disabled:opacity-40" data-testid="guardian-join-submit">
+              {busy ? "登録しています..." : "同意して登録する"}
+            </button>
+          </>
+        )}
+        {error && <p className="text-sm text-red-600">{error}</p>}
+        {onCancel && (
+          <button onClick={onCancel} className="w-full text-sm text-slate-500 underline min-h-[40px]">
+            もどる
+          </button>
+        )}
+      </div>
+      <GuardianNotice />
+    </div>
+  );
+}
+
+function GuardianHome({ onAddChild, onExit }) {
+  const [children, setChildren] = useState(null);
+  const [childId, setChildId] = useState(null);
+  const [tab, setTab] = useState("notes");
+  const [reports, setReports] = useState([]);
+  const [messages, setMessages] = useState([]);
+  const [videos, setVideos] = useState([]);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  useEffect(() => {
+    sbRpc("guardian_children")
+      .then((rows) => {
+        setChildren(rows || []);
+        if (rows?.length) setChildId((cur) => cur || rows[0].player_id);
+      })
+      .catch((err) => setError(errText(err)));
+  }, []);
+  const loadChild = async (id) => {
+    try {
+      const [r, m, v] = await Promise.all([
+        sbRpc("guardian_reports", { p_player_id: id, p_days: 60 }),
+        sbRpc("guardian_messages_list", { p_player_id: id }),
+        sbRpc("guardian_nutrition_videos", { p_player_id: id }).catch(() => null),
+      ]);
+      setReports(r || []);
+      setMessages(m || []);
+      setVideos(parseNutritionVideos(v));
+    } catch (err) {
+      setError(errText(err));
+    }
+  };
+  useEffect(() => {
+    if (!childId) return undefined;
+    loadChild(childId);
+    const t = setInterval(() => document.visibilityState === "visible" && loadChild(childId), 30000);
+    return () => clearInterval(t);
+  }, [childId]);
+  const send = async () => {
+    const body = text.trim();
+    if (!body) return;
+    setBusy(true);
+    try {
+      await sbRpc("guardian_send", { p_player_id: childId, p_content: body });
+      setText("");
+      loadChild(childId);
+    } catch (err) {
+      setError(errText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (children === null) {
+    return (
+      <div className="flex justify-center py-24 text-slate-400">
+        <Loader2 className="animate-spin" size={24} />
+      </div>
+    );
+  }
+  if (!children.length) {
+    return <GuardianJoin onJoined={() => window.location.reload()} />;
+  }
+  const child = children.find((c) => c.player_id === childId) || children[0];
+  const notes = reports.map((r) => ({
+    id: r.id,
+    date: r.date,
+    practicePlaces: r.practice_places || [],
+    practiceContent: r.practice_content || "",
+    vas: r.vas,
+    fatigue: r.fatigue,
+    mental: r.mental,
+    painSites: r.pain_sites || [],
+    attachment: r.attachment,
+  }));
+  const tabs = [
+    { key: "notes", label: "練習ノート", icon: BookOpen },
+    { key: "chat", label: "やり取り", icon: MessageCircle },
+    { key: "food", label: "栄養", icon: Youtube },
+    { key: "consult", label: "相談", icon: Stethoscope },
+    { key: "more", label: "その他", icon: MoreHorizontal },
+  ];
+  return (
+    <div className="max-w-2xl mx-auto px-4 pt-4 pb-28 space-y-4" data-testid="guardian-home">
+      <nav className="fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 safe-nav">
+        <BottomTabs tabs={tabs} active={tab} onChange={(t) => { setTab(t); window.scrollTo(0, 0); }} />
+      </nav>
+      {children.length > 1 ? (
+        <div className="flex flex-wrap gap-2">
+          {children.map((c) => (
+            <ChoiceChip key={c.player_id} on={c.player_id === child.player_id} onClick={() => setChildId(c.player_id)}>
+              {c.name}
+            </ChoiceChip>
+          ))}
+        </div>
+      ) : (
+        <p className="text-sm font-bold text-slate-700">{child.name} さん</p>
+      )}
+      {error && <p className="text-xs text-red-500">{error}</p>}
+      {tab === "notes" && (
+        <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+          <p className="px-4 pt-4 pb-2 text-sm font-bold text-slate-700">練習ノート</p>
+          {notes.length ? (
+            <ul className="divide-y divide-slate-100" data-testid="guardian-notes">
+              {notes.map((r) => (
+                <YouthNoteRow key={r.id} report={r} attachmentUrl={r.attachment?.public_url} attachmentKind={r.attachment?.kind} />
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-slate-400 text-center py-6">まだ記録がありません</p>
+          )}
+        </div>
+      )}
+      {tab === "chat" && (
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3" data-testid="guardian-chat">
+          <p className="text-sm font-bold text-slate-700">指導者とのやり取り</p>
+          <ul className="space-y-2">
+            {messages.map((m) => (
+              <li key={m.id} className={`flex ${m.sender === "guardian" ? "justify-end" : "justify-start"}`}>
+                <div className={`max-w-[85%] rounded-2xl px-3 py-2 text-sm ${m.sender === "guardian" ? "bg-blue-600 text-white" : "bg-slate-100 text-slate-800"}`}>
+                  <p className="whitespace-pre-wrap break-words">{m.content}</p>
+                  <p className={`text-[10px] mt-0.5 ${m.sender === "guardian" ? "text-blue-100" : "text-slate-400"}`}>
+                    {m.sender === "guardian" ? m.guardian_name || "保護者" : CHAT_STAFF_ROLE_LABELS[m.staff_role] || "指導者"}{" "}
+                    {new Date(m.created_at).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+                  </p>
+                </div>
+              </li>
+            ))}
+            {!messages.length && <li className="text-xs text-slate-400">まだやり取りはありません</li>}
+          </ul>
+          <div className="flex gap-2">
+            <textarea value={text} onChange={(e) => setText(e.target.value)} rows={2} className="flex-1 border border-slate-300 rounded-lg px-3 py-2 text-sm" aria-label="指導者へのメッセージ" />
+            <button onClick={send} disabled={busy || !text.trim()} className="shrink-0 min-h-[44px] px-4 rounded-lg bg-blue-600 text-white text-sm font-bold disabled:opacity-40">
+              送信
+            </button>
+          </div>
+        </div>
+      )}
+      {tab === "food" && (
+        <div className="space-y-3">
+          <p className="text-sm font-bold text-slate-700">栄養の動画</p>
+          <NutritionVideoList videos={videos} />
+        </div>
+      )}
+      {tab === "consult" && (
+        <ConsultRequestForm
+          title="個別相談を申し込む"
+          onSubmit={({ kind, note, preferred }) =>
+            sbRpc("guardian_consult_request", { p_player_id: child.player_id, p_kind: kind, p_note: note, p_preferred_time: preferred || null })
+          }
+        />
+      )}
+      {tab === "more" && (
+        <div className="space-y-3">
+          <button onClick={onAddChild} className="w-full min-h-[48px] rounded-xl border border-slate-300 bg-white text-sm font-bold text-slate-600">
+            きょうだいを追加する（招待コード）
+          </button>
+          <button onClick={onExit} className="w-full min-h-[48px] rounded-xl border border-slate-300 bg-white text-sm font-bold text-slate-600 flex items-center justify-center gap-1.5">
+            <LogOut size={16} /> ログアウト
+          </button>
+          <p className="text-center text-[11px] text-slate-400">{APP_BUILD}</p>
+        </div>
+      )}
+      <GuardianNotice />
+    </div>
+  );
+}
+
+function GuardianApp({ initialCode, onExit }) {
+  const [adding, setAdding] = useState(Boolean(initialCode) || !hasGuardianSession());
+  const [nonce, setNonce] = useState(0);
+  const exit = async () => {
+    const ok = await askConfirm("ログアウトしますか？", { body: "もう一度入るには、新しい招待コードが必要です。", okLabel: "ログアウト" });
+    if (!ok) return;
+    setGuardianSession(false);
+    if (!readSession(ORG_SESSION_KEY)) await signOut().catch(() => {});
+    onExit();
+  };
+  return (
+    <GuardianShell onExit={hasGuardianSession() ? exit : null}>
+      {adding ? (
+        <GuardianJoin
+          initialCode={initialCode}
+          onJoined={() => {
+            setAdding(false);
+            setNonce((n) => n + 1);
+          }}
+          onCancel={hasGuardianSession() ? () => setAdding(false) : onExit}
+        />
+      ) : (
+        <GuardianHome key={nonce} onAddChild={() => setAdding(true)} onExit={exit} />
+      )}
+    </GuardianShell>
   );
 }

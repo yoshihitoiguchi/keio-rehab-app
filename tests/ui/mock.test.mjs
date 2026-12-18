@@ -83,7 +83,8 @@ function makeState({ phase = 5, injuryDaysAgo = 20, booked = false, checks = [],
 }
 function respond(st, url, method, body) {
   const u = new URL(url); const p = u.pathname;
-  const json = body ? JSON.parse(body) : null;
+  let json = null;
+  try { json = body ? JSON.parse(body) : null; } catch { json = null; } // 写真・動画の本体は JSON ではない
   if (method !== "GET" && !p.startsWith("/auth/") && !p.includes("/rpc/")) (method === "POST" ? st.posts : st.patches).push({ p, q: u.search, b: json });
   if (p === "/auth/v1/signup") return { access_token: "t", refresh_token: "r", expires_in: 3600, user: { id: "00000000-0000-0000-0000-000000000001", is_anonymous: true } };
   if (p.startsWith("/auth/v1/")) return {};
@@ -107,7 +108,38 @@ function respond(st, url, method, body) {
   }
   if (p === "/rest/v1/rpc/transfer_create") { st.transferCreated = (st.transferCreated || 0) + 1; return { code: "48151623", expires_at: iso(new Date(Date.now() + 1800000)) }; }
   if (p === "/rest/v1/rpc/transfer_redeem") return json?.p_code === "48151623" ? { org: { id: "default", name: "テスト組織" }, player: { id: "p-1", name: "山田 太郎" } } : null;
-  if (p === "/rest/v1/organizations") return [{ id: "default", name: "テスト組織" }];
+  // v54：育成チーム（st.youth のときだけ）・保護者
+  if (p === "/rest/v1/organizations") return [{ id: "default", name: "テスト組織", ...(st.youth ? { team_type: "youth", guardian_enabled: true } : {}) }];
+  if (p === "/rest/v1/youth_consents") return st.consents || [];
+  if (p === "/rest/v1/rpc/youth_consent_record_paper") { const row = { id: 1, method: "paper", version: null, created_at: iso(new Date()) }; st.consents = [row, ...(st.consents || [])]; return row; }
+  if (p === "/rest/v1/guardian_links") {
+    if (method === "DELETE") { st.glinks = []; return null; }
+    const pid = /player_id=eq\.([^&]+)/.exec(decodeURIComponent(u.search))?.[1];
+    return (st.glinks || []).filter((l) => !pid || l.player_id === pid);
+  }
+  if (p === "/rest/v1/guardian_messages") {
+    if (method === "POST") { const rows = (Array.isArray(json) ? json : [json]).map((j, i) => ({ id: 700 + (st.gmsgs || []).length + i, created_at: iso(new Date()), ...j })); st.gmsgs = [...(st.gmsgs || []), ...rows]; return rows; }
+    const pid = /player_id=eq\.([^&]+)/.exec(decodeURIComponent(u.search))?.[1];
+    return (st.gmsgs || []).filter((m) => !pid || m.player_id === pid);
+  }
+  if (p === "/rest/v1/media_attachments") {
+    if (method === "POST") { const row = { id: 880, ...json }; st.media = [...(st.media || []), row]; return [row]; }
+    return st.media || [];
+  }
+  if (p.startsWith("/storage/v1/object/attachments/") && method === "POST") return { Key: p };
+  if (p === "/rest/v1/reports" && method === "PATCH") { st.reportPatch = json; return [{ id: Number(/id=eq\.(\d+)/.exec(u.search)?.[1]), ...json }]; }
+  if (p === "/rest/v1/report_pain_sites" && method === "DELETE") return null;
+  if (p === "/rest/v1/consultation_requests" && method === "POST") { st.consultPosts = [...(st.consultPosts || []), json]; return [json]; }
+  if (p === "/rest/v1/rpc/guardian_invite_create") return { code: "abcd2345ef", expires_at: iso(new Date(Date.now() + 14 * 86400000)) };
+  if (p === "/rest/v1/rpc/guardian_invite_check") return json?.p_code === "abcd2345ef" ? { ok: true, player_name: "山田 太郎", org_name: "テスト組織" } : { ok: false, reason: "not_found" };
+  if (p === "/rest/v1/rpc/youth_consent_current") return { version: 1, body: "同意の文面（仮）" };
+  if (p === "/rest/v1/rpc/guardian_redeem") { st.redeem = json; st.gchildren = [{ player_id: "p-1", name: "山田 太郎", org_name: "テスト組織", team_type: "youth" }]; return { ok: true, player_id: "p-1" }; }
+  if (p === "/rest/v1/rpc/guardian_children") return st.gchildren || [];
+  if (p === "/rest/v1/rpc/guardian_reports") { st.grArgs = json; return json?.p_player_id === "p-1" ? st.greports || [] : { __status: 403 }; }
+  if (p === "/rest/v1/rpc/guardian_messages_list") return st.gmsgs || [];
+  if (p === "/rest/v1/rpc/guardian_nutrition_videos") return JSON.stringify([{ title: "朝ごはん", url: "https://www.youtube.com/watch?v=abc" }]);
+  if (p === "/rest/v1/rpc/guardian_send") { st.gmsgs = [...(st.gmsgs || []), { id: 800, sender: "guardian", guardian_name: "母", content: json.p_content, created_at: iso(new Date()) }]; return { id: 800 }; }
+  if (p === "/rest/v1/rpc/guardian_consult_request") { st.gconsult = json; return { id: 1 }; }
   if (p === "/rest/v1/protocols") return [protocol, otherProtocol, adductorProtocol];
   if (p === "/rest/v1/player_directory") return [{ id: "p-1", name: "山田 太郎" }];
   if (p === "/rest/v1/exercises") return exercises.map((e) => ({ ...e, org_id: "default", protocol_id: st.protocolId }));
@@ -1646,6 +1678,154 @@ try {
     const mn = await m.evaluate(() => { const r = document.querySelector('nav[aria-label="選手メニュー"]').getBoundingClientRect(); return { top: r.top, w: r.width }; });
     ok(mn.w === 390 && mn.top > 700, "スマホ幅では今までどおり画面の下にタブ " + JSON.stringify(mn));
     await m.close();
+  });
+
+  // ===== v15.49・v54：育成年代（小・中学生）=====
+  const youthState = (extra = {}) => {
+    const st = makeState({ injuryDaysAgo: 20 });
+    st.youth = true; st.protocolId = null; st.injury = null;
+    const base = st.player;
+    st.player = () => ({ ...base(), protocol_id: null, current_phase: null, injury_date: null, bamic_grade: null, hamstring_muscle: null, hamstring_location: null });
+    Object.assign(st, extra);
+    return st;
+  };
+  const SHOTS = process.env.SHOT_DIR;
+  const shot = async (p, name) => { if (SHOTS) await p.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true }); };
+  const BANNED_CHILD = ["VAS", "PHASE", "GATE", "プロトコル", "判定", "トリアージ", "診断します", "診断結果", "問題ありません", "練習してOK", "練習可"];
+
+  await step("育成：同意がない子は練習ノートを送れない（v54）", async () => {
+    const st = youthState();
+    const p = await newPage(st);
+    await playerLogin(p); await sleep(600);
+    const t = await text(p);
+    ok(!!(await p.$('[data-testid="youth-note-form"]')), "育成チームの子には練習ノートが出る");
+    ok(t.includes("おうちの人の同意がまだです") && (await p.$eval('[data-testid="youth-submit"]', (b) => b.disabled)), "同意がないと「おうちの人の同意がまだです」・送れない");
+    ok(t.includes("痛みが強いときや続くときは、練習を休んで、おうちの人や指導者に伝えよう。"), "注記が入力に関係なく出ている");
+    ok(BANNED_CHILD.every((w) => !t.includes(w)), "子どもの画面に VAS・PHASE・判定 などが出ない " + BANNED_CHILD.filter((w) => t.includes(w)).join(","));
+    await shot(p, "youth-child-no-consent");
+    await p.close();
+  });
+
+  await step("育成：A が練習ノートを送る（v54）", async () => {
+    const st = youthState({ consents: [{ id: 1, method: "app", version: 1, guardian_name: "母", created_at: iso(now) }], glinks: [{ id: 1, player_id: "p-1", display_name: "母" }] });
+    const p = await newPage(st);
+    await playerLogin(p); await sleep(600);
+    const t0 = Date.now();
+    await p.click('[data-testid="youth-place-school"]'); await p.click('[data-testid="youth-place-club"]');
+    await p.type('[data-testid="youth-content"]', "ダッシュ 30m×5");
+    await p.evaluate(() => document.querySelector('[data-testid="youth-pain"]').children[6].click()); await sleep(150);
+    ok(!!(await p.$('[data-testid="youth-site-y_thigh_back"]')), "痛みが1以上のときだけ「痛いところ」が出る");
+    await p.click('[data-testid="youth-site-y_thigh_back"]');
+    await p.evaluate(() => document.querySelector('[data-testid="youth-fatigue"]').children[4].click());
+    await p.evaluate(() => document.querySelector('[data-testid="youth-mood"]').children[4].click());
+    ok((await text(p)).includes("自分だけが映るように撮ろう。学校で撮るときは、学校の決まりを守ろう。"), "動画を付ける所に注記が出ている");
+    const input = await p.$('[data-testid="youth-video"] input[type="file"]');
+    await input.uploadFile(new URL("../../public/icon-192.png", import.meta.url).pathname).catch(() => {});
+    await sleep(300);
+    // 画像は受け付けない（動画だけ）
+    ok((await text(p)).includes("動画を選んでください"), "動画以外のファイルは付けられない");
+    await shot(p, "youth-child-form");
+    await p.click('[data-testid="youth-submit"]'); await sleep(800);
+    const secs = (Date.now() - t0) / 1000;
+    const t = await text(p);
+    ok(t.includes("指導者に届きました") && t.includes("おうちの人も見られます"), "送ると「指導者に届きました」「おうちの人も見られます」");
+    ok(BANNED_CHILD.every((w) => !t.includes(w)), "送ったあとも判定の言葉は出ない");
+    const post = st.posts.find((x) => x.p === "/rest/v1/reports");
+    ok(post && JSON.stringify(post.b.practice_places) === '["school","club"]' && post.b.vas === 6 && post.b.fatigue === 4 && post.b.mental === 5 && post.b.practice_content === "ダッシュ 30m×5",
+      "日報に 場所・内容・痛み・疲れ・気分 が入る " + JSON.stringify(post?.b));
+    ok(st.painSites?.[0]?.site === "y_thigh_back" && st.painSites[0].intensity === 6, "痛いところ（もも（裏））が記録される");
+    ok(secs < 60, `操作は1分以内に終わる（${secs.toFixed(1)} 秒）`);
+    await shot(p, "youth-child-sent");
+    ok(await noOverflow(p) && p.errs.length === 0, "横にはみ出さない・例外なし " + p.errs.join("|"));
+    await p.close();
+  });
+
+  await step("育成：指導者の一覧・記録・保護者（v54）", async () => {
+    const today = dayStr(0);
+    const st = youthState({
+      consents: [],
+      glinks: [{ id: 1, player_id: "p-1", display_name: "Aの母" }],
+      media: [{ id: 55, public_url: `${API}/storage/v1/object/public/attachments/p-1/report/1.mp4`, kind: "video" }],
+      reports: [{ id: 901, player_id: "p-1", date: today, created_at: iso(now), vas: 6, fatigue: 4, mental: 5, practice_places: ["school", "club"], practice_content: "ダッシュ 30m×5", attachment_id: 55, report_pain_sites: [{ site: "y_thigh_back", intensity: 6 }] }],
+    });
+    st.extraPlayers = [
+      { id: "p-2", org_id: "default", name: "B", reports: [{ id: 902, player_id: "p-2", date: today, created_at: iso(now), vas: 0, fatigue: 2, mental: 4, practice_places: ["club"], practice_content: "スタート練習" }], messages: [], treatments: [], phase_history: [], player_exercise_progress: [], report_comments: [], consultation_requests: [] },
+      { id: "p-3", org_id: "default", name: "C", reports: [], messages: [], treatments: [], phase_history: [], player_exercise_progress: [], report_comments: [], consultation_requests: [] },
+    ];
+    const p = await newPage(st);
+    await coachLogin(p); await sleep(600);
+    ok(!!(await p.$('[data-testid="youth-team-list"]')), "育成チームは全員を1つの一覧に");
+    const order = await p.$$eval('[data-testid^="youth-row-"]', (els) => els.map((e) => [e.dataset.testid.replace("youth-row-", ""), e.dataset.flag]));
+    ok(order[0]?.[0] === "p-1" && order[0][1] === "1" && order[1]?.[0] === "p-3", "目立つ子（A）→ 記録のない子（C）→ そのほか の順 " + JSON.stringify(order));
+    const rowC = await p.$eval('[data-testid="youth-row-p-3"]', (e) => e.innerText);
+    ok(rowC.includes("記録なし"), "C は「記録なし」と分かる");
+    const rowA = await p.$eval('[data-testid="youth-row-p-1"]', (e) => e.innerText);
+    ok(rowA.includes("学校・クラブ") && rowA.includes("痛み 6"), "A の行に 場所・内容・痛み が出る " + rowA.replace(/\n/g, " "));
+    ok(!(await text(p)).includes("判定"), "一覧に判定の言葉は出ない");
+    await shot(p, "youth-coach-list");
+    await p.click('[data-testid="youth-row-p-1"]'); await sleep(800);
+    ok(!!(await p.$('[data-testid="youth-notes-panel"] video')), "A の行から練習ノートと動画を開ける");
+    const clickExact = async (label) => { for (const e of await p.$$("button")) { if ((await e.evaluate((n) => n.innerText.trim())) === label) { await e.evaluate((n) => n.scrollIntoView({ block: "center" })); await e.click(); return; } } throw new Error("ボタンが見つからない: " + label); };
+    await clickExact("保護者"); await sleep(600);
+    ok((await p.$eval('[data-testid="consent-status"]', (e) => e.innerText)).includes("まだ同意がありません"), "同意がない子はそう出る");
+    await p.click('[data-testid="consent-paper"]'); await sleep(300); await clickText(p, "記録する"); await sleep(600);
+    ok((await p.$eval('[data-testid="consent-status"]', (e) => e.innerText)).includes("紙"), "「紙で同意をもらった」を記録できる");
+    await p.click('[data-testid="guardian-invite-create"]'); await sleep(500);
+    ok((await p.$eval('[data-testid="guardian-invite"]', (e) => e.innerText)).includes("abcd2345ef"), "保護者の招待コードを出せる");
+    await p.type('textarea[aria-label="保護者へのメッセージ"]', "最近どうですか");
+    await clickText(p, "送る", '[data-testid="youth-family-panel"] button'); await sleep(600);
+    ok((st.gmsgs || []).some((m) => m.player_id === "p-1" && m.sender === "staff" && m.content === "最近どうですか"), "指導者から保護者へ送れる");
+    await shot(p, "youth-coach-family");
+    // 怪我として登録：主治医の診断と許可を確かめるまで登録できない
+    await clickExact("記録"); await sleep(500);
+    await clickText(p, "怪我として登録する"); await sleep(300);
+    ok(await p.$eval('[data-testid="injury-start"] button.w-full.py-2\\.5', (b) => b.disabled).catch(() => null) === true, "主治医の診断と許可を確かめるまで「登録する」は押せない");
+    ok(!!(await p.$('[data-testid="injury-doctor-checks"]')), "主治医の診断・運動療法の許可の確認が出る");
+    ok(await noOverflow(p) && p.errs.length === 0, "横にはみ出さない・例外なし " + p.errs.join("|"));
+    await p.close();
+  });
+
+  await step("育成：保護者の登録と画面（v54）", async () => {
+    const st = youthState({ greports: [{ id: 901, date: dayStr(0), practice_places: ["school"], practice_content: "ダッシュ", vas: 6, fatigue: 4, mental: 5, pain_sites: ["y_thigh_back"], attachment: { id: 55, kind: "video", public_url: `${API}/storage/v1/object/public/attachments/p-1/report/1.mp4` } }] });
+    const p = await newPage(st);
+    await p.goto(BASE + "#family=abcd2345ef", { waitUntil: "networkidle0" }); await sleep(800);
+    let t = await text(p);
+    ok(t.includes("山田 太郎") && t.includes("同意の文面（仮）"), "招待リンクを開くと、だれの保護者かと同意の文面が出る");
+    ok(t.includes("アプリは診断をしません。医師への相談でも、診断や薬の処方は行いません。"), "保護者の注記が出ている");
+    await p.click('[data-testid="guardian-agree"]'); await p.type('[data-testid="guardian-name"]', "母");
+    await p.click('[data-testid="guardian-join-submit"]'); await sleep(1000);
+    ok(st.redeem?.p_consent_version === 1 && st.redeem.p_name === "母", "同意の版と名前を付けて登録する");
+    t = await text(p);
+    ok(!!(await p.$('[data-testid="guardian-home"]')) && t.includes("ダッシュ") && !!(await p.$('[data-testid="guardian-notes"] video')), "保護者は子どもの練習ノートと動画を見られる");
+    ok(st.grArgs?.p_player_id === "p-1", "保護者が読むのは自分の子の記録だけ（関数に子どものIDを渡す）");
+    ok(!t.includes("チームの子ども") && !t.includes("選手一覧"), "保護者にチームの一覧は出ない");
+    await shot(p, "youth-guardian-notes");
+    await clickText(p, "やり取り"); await sleep(400);
+    await p.type('textarea[aria-label="指導者へのメッセージ"]', "相談したいことがあります");
+    await clickText(p, "送信"); await sleep(600);
+    ok((await text(p)).includes("相談したいことがあります"), "保護者から指導者に送れる");
+    await clickText(p, "相談"); await sleep(300);
+    await clickText(p, "個別相談を申し込む"); await sleep(300);
+    t = await text(p);
+    ok(t.includes("栄養士") && t.includes("フィジカルトレーナー") && !t.includes("医師に相談"), "相談先は栄養士・フィジカルトレーナー（医師は公開前なので出さない）");
+    await clickText(p, "栄養"); await sleep(300);
+    ok((await text(p)).includes("朝ごはん"), "栄養の動画の一覧が見られる");
+    ok((await text(p)).includes("アプリは診断をしません"), "どのタブでも保護者の注記が出ている");
+    await shot(p, "youth-guardian-food");
+    ok(await noOverflow(p) && p.errs.length === 0, "横にはみ出さない・例外なし " + p.errs.join("|"));
+    await p.close();
+  });
+
+  await step("一般チームの日報・一覧は変わらない（v54）", async () => {
+    const st = makeState({ injuryDaysAgo: 20 });
+    const p = await newPage(st);
+    await playerLogin(p); await sleep(400);
+    ok(!(await p.$('[data-testid="youth-note-form"]')) && !(await p.$('[data-testid="youth-player-home"]')), "一般チームの選手には練習ノートを出さない");
+    await p.close();
+    const c = await newPage(makeState({ injuryDaysAgo: 20 }));
+    await coachLogin(c); await sleep(400);
+    ok(!(await c.$('[data-testid="youth-team-list"]')) && !!(await c.$('[data-testid="list-injured"]')), "一般チームの指導者の一覧は今まで（怪我人／怪我をしていない人）のまま");
+    await c.close();
   });
 } finally {
   try { await browser?.close(); } catch {}
