@@ -269,6 +269,24 @@ normalizePlayer / normalizeSlot
 - v15.41（作者の依頼：ONE TAP SPORTS と比べた見直し）：一覧の今日の値を小さな札で並べ、基準の値に当たった項目だけ赤くする（事実の表示）。「未入力だけ」で絞ると「未入力の人に連絡」（記録のお願いの文が入る）。グラフはボタンで切り替え（初めは睡眠・負荷・体調）、体調は14日の丸、負荷は直近7日の合計とその前3週間の週平均を数字で出す（比率や良し悪しは出さない）。選手の送信ボタンは入力中も画面の下に残す。
 - v15.42・v48（同じ依頼の2回目）：記録がまだの選手へのお知らせ（「今日の日報がまだです」）の時刻を組織ごとに選べる（`org_condition_settings.reminder_hour`、日本時間・初期 20 時。指導者の「コンディションの設定」。列がない DB では出さない）。定期実行は毎時ちょうどに動き、その時刻の組織にだけ送る（`run_report_reminders_at`）。お知らせの相手を復帰した選手・怪我をしていない選手にも広げた（デモは除く）。一覧の各選手に「7日中n日」（直近7日に記録した日数）。選手の「今週のふり返り」に体調「悪い」の日・睡眠時間の平均・練習の負荷の合計（記録のある項目だけ）。メニューのない選手には「やった」の行を出さない。
 
+## 育成年代（小・中学生）（v15.49・v54。作者の指示書 2026-12-18）
+
+- **チームの種類**：`organizations.team_type`（`general` 一般＝今までの画面／`youth` 育成）と `guardian_enabled`。既存の組織はすべて `general`。
+  切り替えは管理者画面の組織一覧のボタン（`admin_set_org_kind`）。画面の出し分けはこの設定だけ（年齢・学年からは切り替えない）。`TeamKindContext`・`useIsYouth()`。
+  **一般チームの画面・データ・動きは変えない**（育成のコードは `useIsYouth()` が true のときだけ動く）。
+- **子どもの画面**（`YouthPlayerHome`）：練習ノート（`YouthNoteForm`。場所・内容・痛み・痛いところ・疲れ・気分・動画1本）／きろく／栄養／その他。
+  PHASE・GATE・プロトコルは出さない。1人1日1件（その日のうちは直せる＝同じ日の日報を書き換える）。列は `reports.practice_places`・`practice_content`、ほかは既存の列（vas・fatigue・mental・report_pain_sites・attachment_id）。
+  痛いところは `y_` で始まる部位（仮。`YOUTH_PAIN_SITES`）。
+- **同意**：`youth_consents`（アプリで／紙で）。育成チームの子は同意がないと日報を保存できない（DB のトリガー `resprint_youth_consent_gate`）。文面は管理者が `admin_set_youth_consent`（**未登録。作者の文面待ち**）。
+- **保護者**：組織のメンバーにしない。指導者が子どもごとに招待コード（14日・何人でも）→ `/#family=<コード>` で同意して登録（`guardian_links`）。
+  保護者が読むのは `guardian_*` の関数（自分の子か必ず確かめる）と、自分の子のフォルダの写真・動画（storage のポリシー）だけ。表を直接読んでも何も返らない（`npm run test:db` の [v54]）。
+  端末には `resprint.guardian` を保存（保護者として登録済み）。
+- **保護者とのやり取り**：`guardian_messages`（選手のチャット `messages` とは別。子どもの画面には出さない）。未対応／解決済みは `players.guardian_support_status`。一斉の声かけは家庭ごとに1行ずつ入る。
+- **個別相談**：`consultation_requests` に栄養士・フィジカルトレーナー。医師は出さない（公開の判断待ち）。「相談を受けた専門家だけが見られる」は、組織の中の役割分けがサーバーにないので未実装。
+- **目立たせる条件**：コンディションの設定の痛みの基準（`pain_min`・`pain_days`）をそのまま使う（仮の値）。行の色を変えるだけ。
+- 怪我として登録（育成チーム）：主治医の診断と運動療法の許可のチェックがないと登録できない（画面だけ）。
+- 未確定（作者に確認）：目立たせる条件・痛いところの選択肢・動画の上限（仮：60秒・50MB・90日）・通知の方法・子どもが保護者のやり取りを見るか・同意の本文・相談の有料化と医師への相談の公開。
+
 ## Supabase マイグレーションの作法
 
 `supabase_migration_v*.sql` を Supabase の SQL Editor に貼って実行する運用。
@@ -303,6 +321,7 @@ GitHub Actions の **「本番DBに反映」**（`.github/workflows/db-apply.yml
 | v20_org_template | **適用済み（2026-09-28）** | 新しい組織に `default` のプロトコル・種目・段階・Phase別メニューを自動コピー。`phase_menus` の Phase 上限を 5→20 |
 | v45_phase_advance_notice | **未適用（2026-12-05 に確認。作者の判断で当面は適用しない）** | 選手が次の PHASE に進んだら（`phase_advances` に行が入ったら）指導者へ「選手が次の PHASE に進みました」を送るトリガー。トリガーの追加だけ。戻し方はファイルの冒頭 |
 | v50_jiss_degree | **適用（2026-12-12）** | `jiss_grade` の制約を度つきの値に付け替え（`I`・`II-1`〜`III-3`、度なしの `II`/`III` も当面受け付ける）。制約だけ。戻し方はファイルの冒頭 |
+| v54_youth | **適用（2026-12-18）** | 育成年代：`organizations.team_type`・`guardian_enabled`、`reports.practice_places`・`practice_content`、`guardian_links`・`youth_consents`・`guardian_messages`、`resprint_private.guardian_invites`・`youth_consent_texts`、保護者用の関数・storage の読み取り、相談先の追加。追加だけ（相談の kind の制約は今の値を含む形に付け替え）。戻し方はファイルの冒頭 |
 | v53_signup_links | **適用（2026-12-13）** | 組織作成用リンク：`resprint_private.org_signup_links`、`admin_signup_link_create/list/revoke`、`signup_check`、`signup_create_org`。組織を作る処理を `resprint_private.create_org` にまとめた（`admin_create_org` の中身は v52 と同じ）。追加と置き換えだけ。戻し方はファイルの冒頭 |
 | v52_outside_teams | **適用（2026-12-12）** | 写真・動画（`attachments` バケット）を非公開に（アプリは `useAttachmentUrl` で期限つきの URL をもらって出す。保存してある URL は書き換えない）。新しい組織のコピー元を keiotf に（`resprint_template_org`）、`admin_import_protocols`。戻し方はファイルの冒頭 |
 | v51_org_videos | **適用（2026-12-12）** | 慶應以外の組織を作る前に：種目の動画に `org_id` を追加し、共通の動画を書き換えられるのを管理者と `keiotf` だけに。ほかの組織は自分の組織だけの動画。追加と置き換えだけ。戻し方はファイルの冒頭 |
@@ -411,10 +430,10 @@ grep -c "ConsultationRequestCard" src/App.jsx   # 2（定義＋使用）なら�
 公開の確認は、本番の JS に番号が入っているかで行う（`curl` で `/assets/index-*.js` を取り、`v15.14` を探す）。
 
 ```js
-const APP_BUILD = "v15.48";
+const APP_BUILD = "v15.49";
 ```
 
-本番に出ているのは `v15.48`（2026-12-13 公開）。
+本番に出ているのは `v15.49`（2026-12-18 公開）。
 
 過去に「全く改善されてない」が3回続き、原因が
 **App.jsx をリポジトリ直下に置いていて `src/` に入っていなかった**ことだった。

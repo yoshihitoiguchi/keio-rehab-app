@@ -143,8 +143,18 @@ export const BODY_SITES = [
   { id: "achilles_r", label: "右アキレス腱", view: "back", x: 101, y: 316, w: 23, h: 20 },
 ];
 const SITE_LABELS = Object.fromEntries(BODY_SITES.map((s) => [s.id, s.label]));
+// 育成チームの練習ノートの「痛いところ」（v54。仮の選択肢。App.jsx の YOUTH_PAIN_SITES と同じ）
+const YOUTH_SITE_LABELS = {
+  y_ankle: "足首",
+  y_shin: "すね",
+  y_knee: "ひざ",
+  y_thigh_front: "もも（前）",
+  y_thigh_back: "もも（裏）",
+  y_hip_back: "腰・おしり",
+  y_other: "そのほか",
+};
 export function siteLabel(id) {
-  return SITE_LABELS[id] || id;
+  return SITE_LABELS[id] || YOUTH_SITE_LABELS[id] || id;
 }
 
 // 痛みの部位 { 部位: 強さ } → 日報の「痛み」（いちばん強いもの。なければ 0）
