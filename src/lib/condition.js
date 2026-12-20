@@ -145,6 +145,9 @@ export const BODY_SITES = [
 const SITE_LABELS = Object.fromEntries(BODY_SITES.map((s) => [s.id, s.label]));
 // 育成チームの練習ノートの「痛いところ」（v54。仮の選択肢。App.jsx の YOUTH_PAIN_SITES と同じ）
 const YOUTH_SITE_LABELS = {
+  y_sole: "足の裏",
+  y_heel: "かかと",
+  y_shoulder_elbow: "肩・ひじ",
   y_ankle: "足首",
   y_shin: "すね",
   y_knee: "ひざ",
@@ -154,7 +157,10 @@ const YOUTH_SITE_LABELS = {
   y_other: "そのほか",
 };
 export function siteLabel(id) {
-  return SITE_LABELS[id] || YOUTH_SITE_LABELS[id] || id;
+  if (SITE_LABELS[id] || YOUTH_SITE_LABELS[id]) return SITE_LABELS[id] || YOUTH_SITE_LABELS[id];
+  const m = /^(y_.*)_(l|r)$/.exec(String(id || ""));
+  if (m && YOUTH_SITE_LABELS[m[1]]) return `${YOUTH_SITE_LABELS[m[1]]}（${m[2] === "l" ? "左" : "右"}）`;
+  return id;
 }
 
 // 痛みの部位 { 部位: 強さ } → 日報の「痛み」（いちばん強いもの。なければ 0）

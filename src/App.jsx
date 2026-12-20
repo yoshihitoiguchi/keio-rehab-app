@@ -373,7 +373,7 @@ function errText(err) {
 
 // 画面右上に表示するビルド識別子。
 // デプロイが反映されているかを一目で確認するためのもの。
-const APP_BUILD = "v15.52";
+const APP_BUILD = "v15.53";
 // 種目の動画の「共通の動画」を書き換えられる組織（v51。ほかの組織の指導者が登録した動画は、その組織にだけ出る）
 const VIDEO_MASTER_ORG = "keiotf";
 
@@ -13344,17 +13344,26 @@ const YOUTH_PLACES = [
   { key: "club", label: "クラブ" },
   { key: "other", label: "そのほか" },
 ];
-// 痛いところ（仮。作者に確認する）
+// 痛いところ（作者の指示 2026-12-20 で かかと・足の裏・肩・ひじ と左右を追加）
+// 左右のある部位は「キー_l」「キー_r」で保存する（例 y_knee_l）。v15.49〜v15.52 の左右なしのキーもそのまま読める
 const YOUTH_PAIN_SITES = [
-  { key: "y_ankle", label: "足首" },
-  { key: "y_shin", label: "すね" },
-  { key: "y_knee", label: "ひざ" },
-  { key: "y_thigh_front", label: "もも（前）" },
-  { key: "y_thigh_back", label: "もも（裏）" },
-  { key: "y_hip_back", label: "腰・おしり" },
-  { key: "y_other", label: "そのほか" },
+  { key: "y_sole", label: "足の裏", sided: true },
+  { key: "y_heel", label: "かかと", sided: true },
+  { key: "y_ankle", label: "足首", sided: true },
+  { key: "y_shin", label: "すね", sided: true },
+  { key: "y_knee", label: "ひざ", sided: true },
+  { key: "y_thigh_front", label: "もも（前）", sided: true },
+  { key: "y_thigh_back", label: "もも（裏）", sided: true },
+  { key: "y_hip_back", label: "腰・おしり", sided: false },
+  { key: "y_shoulder_elbow", label: "肩・ひじ", sided: true },
+  { key: "y_other", label: "そのほか", sided: false },
 ];
 const YOUTH_PAIN_LABELS = Object.fromEntries(YOUTH_PAIN_SITES.map((s) => [s.key, s.label]));
+const youthSiteLabel = (k) => {
+  const m = /^(.*)_(l|r)$/.exec(String(k || ""));
+  if (m && YOUTH_PAIN_LABELS[m[1]]) return `${YOUTH_PAIN_LABELS[m[1]]}（${m[2] === "l" ? "左" : "右"}）`;
+  return YOUTH_PAIN_LABELS[k] || k;
+};
 // 今日の気分（顔のボタンは絵文字を使ってよい例外）
 const YOUTH_MOODS = [
   { value: 1, face: "😣", label: "つらい" },
@@ -13410,7 +13419,7 @@ const placesText = (places) =>
   places && !places.length
     ? "休み"
     : (places || []).map((k) => YOUTH_PLACES.find((p) => p.key === k)?.label || k).join("・");
-const painSitesText = (sites) => (sites || []).map((k) => YOUTH_PAIN_LABELS[k] || k).join("・");
+const painSitesText = (sites) => (sites || []).map(youthSiteLabel).join("・");
 const moodOf = (v) => YOUTH_MOODS.find((m) => m.value === Number(v)) || null;
 const shortDate = (d) => (d ? `${Number(String(d).slice(5, 7))}/${Number(String(d).slice(8, 10))}` : "");
 
@@ -13672,13 +13681,26 @@ function YouthNoteForm({ orgId, player, onSaved, guardianCount }) {
         </div>
         {hasPain && (
           <div className="pt-1 space-y-3">
-            <div className="flex flex-wrap gap-2">
+            <ul className="divide-y divide-slate-100 border border-slate-200 rounded-xl" data-testid="youth-sites">
               {YOUTH_PAIN_SITES.map((s) => (
-                <ChoiceChip key={s.key} on={sites.includes(s.key)} onClick={() => toggleSite(s.key)} testId={`youth-site-${s.key}`}>
-                  {s.label}
-                </ChoiceChip>
+                <li key={s.key} className="flex items-center justify-between gap-2 px-3 py-1.5">
+                  <span className="text-sm text-slate-700">{s.label}</span>
+                  {s.sided ? (
+                    <span className="flex gap-1.5">
+                      {[["l", "左"], ["r", "右"]].map(([side, lb]) => (
+                        <ChoiceChip key={side} on={sites.includes(`${s.key}_${side}`)} onClick={() => toggleSite(`${s.key}_${side}`)} testId={`youth-site-${s.key}_${side}`}>
+                          {lb}
+                        </ChoiceChip>
+                      ))}
+                    </span>
+                  ) : (
+                    <ChoiceChip on={sites.includes(s.key)} onClick={() => toggleSite(s.key)} testId={`youth-site-${s.key}`}>
+                      ここ
+                    </ChoiceChip>
+                  )}
+                </li>
               ))}
-            </div>
+            </ul>
             <div className="space-y-1.5">
               <p className={title}>どのくらい痛い？</p>
               <div className="grid grid-cols-3 gap-2" data-testid="youth-pain-level">

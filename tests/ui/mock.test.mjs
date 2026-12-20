@@ -1713,10 +1713,12 @@ try {
     const t0 = Date.now();
     await p.click('[data-testid="youth-place-school"]'); await p.click('[data-testid="youth-place-club"]');
     await p.type('[data-testid="youth-content"]', "ダッシュ 30m×5");
-    ok(!(await p.$('[data-testid="youth-site-y_thigh_back"]')) && !(await p.$('[data-testid="youth-video"]')), "はじめは 痛いところ・動画 の欄は畳んである");
+    ok(!(await p.$('[data-testid="youth-site-y_thigh_back_r"]')) && !(await p.$('[data-testid="youth-video"]')), "はじめは 痛いところ・動画 の欄は畳んである");
     await p.click('[data-testid="youth-pain-yes"]'); await sleep(150);
-    ok(!!(await p.$('[data-testid="youth-site-y_thigh_back"]')), "「ある」を押したときだけ「痛いところ」が出る");
-    await p.click('[data-testid="youth-site-y_thigh_back"]');
+    ok(!!(await p.$('[data-testid="youth-site-y_thigh_back_r"]')), "「ある」を押したときだけ「痛いところ」が出る");
+    const siteText = await p.$eval('[data-testid="youth-sites"]', (e) => e.innerText);
+    ok(["足の裏", "かかと", "肩・ひじ"].every((w) => siteText.includes(w)) && !!(await p.$('[data-testid="youth-site-y_knee_l"]')), "かかと・足の裏・肩・ひじ があり、左右を選べる");
+    await p.click('[data-testid="youth-site-y_thigh_back_r"]');
     await p.click('[data-testid="youth-pain-5"]');
     await p.click('[data-testid="youth-fatigue-8"]');
     await p.evaluate(() => document.querySelector('[data-testid="youth-mood"]').children[4].click());
@@ -1736,7 +1738,7 @@ try {
     const post = st.posts.find((x) => x.p === "/rest/v1/reports");
     ok(post && JSON.stringify(post.b.practice_places) === '["school","club"]' && post.b.vas === 5 && post.b.fatigue === 8 && post.b.mental === 5 && post.b.practice_content === "ダッシュ 30m×5",
       "日報に 場所・内容・痛み・疲れ・気分 が入る " + JSON.stringify(post?.b));
-    ok(st.painSites?.[0]?.site === "y_thigh_back" && st.painSites[0].intensity === 5, "痛いところ（もも（裏））が記録される");
+    ok(st.painSites?.[0]?.site === "y_thigh_back_r" && st.painSites[0].intensity === 5, "痛いところ（もも（裏）・右）が記録される");
     ok(secs < 60, `操作は1分以内に終わる（${secs.toFixed(1)} 秒）`);
     await shot(p, "youth-child-sent");
     ok(await noOverflow(p) && p.errs.length === 0, "横にはみ出さない・例外なし " + p.errs.join("|"));
@@ -1808,7 +1810,7 @@ try {
   });
 
   await step("育成：保護者の登録と画面（v54）", async () => {
-    const st = youthState({ greports: [{ id: 901, date: dayStr(0), practice_places: ["school"], practice_content: "ダッシュ", vas: 6, fatigue: 4, mental: 5, pain_sites: ["y_thigh_back"], attachment: { id: 55, kind: "video", public_url: `${API}/storage/v1/object/public/attachments/p-1/report/1.mp4` } }] });
+    const st = youthState({ greports: [{ id: 901, date: dayStr(0), practice_places: ["school"], practice_content: "ダッシュ", vas: 6, fatigue: 4, mental: 5, pain_sites: ["y_thigh_back_l"], attachment: { id: 55, kind: "video", public_url: `${API}/storage/v1/object/public/attachments/p-1/report/1.mp4` } }] });
     const p = await newPage(st);
     await p.goto(BASE + "#family=abcd2345ef", { waitUntil: "networkidle0" }); await sleep(800);
     let t = await text(p);
@@ -1818,7 +1820,7 @@ try {
     await p.click('[data-testid="guardian-join-submit"]'); await sleep(1000);
     ok(st.redeem?.p_name === "母", "名前を付けて登録する");
     t = await text(p);
-    ok(!!(await p.$('[data-testid="guardian-home"]')) && t.includes("ダッシュ") && !!(await p.$('[data-testid="guardian-notes"] video')), "保護者は子どもの練習ノートと動画を見られる");
+    ok(!!(await p.$('[data-testid="guardian-home"]')) && t.includes("ダッシュ") && t.includes("もも（裏）（左）") && !!(await p.$('[data-testid="guardian-notes"] video')), "保護者は子どもの練習ノートと動画を見られる");
     ok(st.grArgs?.p_player_id === "p-1", "保護者が読むのは自分の子の記録だけ（関数に子どものIDを渡す）");
     ok(!t.includes("チームの子ども") && !t.includes("選手一覧"), "保護者にチームの一覧は出ない");
     await shot(p, "youth-guardian-notes");
