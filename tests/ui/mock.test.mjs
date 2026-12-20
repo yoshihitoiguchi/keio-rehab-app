@@ -1693,13 +1693,13 @@ try {
   const shot = async (p, name) => { if (SHOTS) await p.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true }); };
   const BANNED_CHILD = ["VAS", "PHASE", "GATE", "プロトコル", "判定", "トリアージ", "診断します", "診断結果", "問題ありません", "練習してOK", "練習可"];
 
-  await step("育成：同意がない子は練習ノートを送れない（v54）", async () => {
+  await step("育成：同意がなくても練習ノートを送れる（v15.51）", async () => {
     const st = youthState();
     const p = await newPage(st);
     await playerLogin(p); await sleep(600);
     const t = await text(p);
     ok(!!(await p.$('[data-testid="youth-note-form"]')), "育成チームの子には練習ノートが出る");
-    ok(t.includes("おうちの人の同意がまだです") && (await p.$eval('[data-testid="youth-submit"]', (b) => b.disabled)), "同意がないと「おうちの人の同意がまだです」・送れない");
+    ok(!t.includes("おうちの人の同意がまだです") && !(await p.$eval('[data-testid="youth-submit"]', (b) => b.disabled)), "同意がなくても送れる（v15.51）");
     ok(t.includes("痛みが強いときや続くときは、練習を休んで、おうちの人や指導者に伝えよう。"), "注記が入力に関係なく出ている");
     ok(BANNED_CHILD.every((w) => !t.includes(w)), "子どもの画面に VAS・PHASE・判定 などが出ない " + BANNED_CHILD.filter((w) => t.includes(w)).join(","));
     await shot(p, "youth-child-no-consent");
@@ -1791,9 +1791,7 @@ try {
     ok(!!(await p.$('[data-testid="youth-notes-panel"] video')), "A の行から練習ノートと動画を開ける");
     const clickExact = async (label) => { for (const e of await p.$$("button")) { if ((await e.evaluate((n) => n.innerText.trim())) === label) { await e.evaluate((n) => n.scrollIntoView({ block: "center" })); await e.click(); return; } } throw new Error("ボタンが見つからない: " + label); };
     await clickExact("保護者"); await sleep(600);
-    ok((await p.$eval('[data-testid="consent-status"]', (e) => e.innerText)).includes("まだ同意がありません"), "同意がない子はそう出る");
-    await p.click('[data-testid="consent-paper"]'); await sleep(300); await clickText(p, "記録する"); await sleep(600);
-    ok((await p.$eval('[data-testid="consent-status"]', (e) => e.innerText)).includes("紙"), "「紙で同意をもらった」を記録できる");
+    ok(!(await p.$('[data-testid="consent-paper"]')) && !(await text(p)).includes("紙で同意をもらった"), "「紙で同意をもらった」は出ない");
     await p.click('[data-testid="guardian-invite-create"]'); await sleep(500);
     ok((await p.$eval('[data-testid="guardian-invite"]', (e) => e.innerText)).includes("abcd2345ef"), "保護者の招待コードを出せる");
     await p.type('textarea[aria-label="保護者へのメッセージ"]', "最近どうですか");

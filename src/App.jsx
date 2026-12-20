@@ -373,7 +373,7 @@ function errText(err) {
 
 // 画面右上に表示するビルド識別子。
 // デプロイが反映されているかを一目で確認するためのもの。
-const APP_BUILD = "v15.50";
+const APP_BUILD = "v15.51";
 // 種目の動画の「共通の動画」を書き換えられる組織（v51。ほかの組織の指導者が登録した動画は、その組織にだけ出る）
 const VIDEO_MASTER_ORG = "keiotf";
 
@@ -13575,7 +13575,6 @@ function ScaleButtons({ value, onChange, testId, label }) {
 // 子どもの練習ノート（1人1日1件。その日のうちは直せる）
 // できるだけ少ないタップで：場所 → 痛いところ（ない／ある）→ 疲れ → 気分。ひとこと・動画はなくてもいい
 function YouthNoteForm({ orgId, player, onSaved, guardianCount }) {
-  const consent = useYouthConsent(player.id);
   const today = todayStr();
   const existing = (player.reports || []).filter((r) => r.date === today).slice(-1)[0] || null;
   const [places, setPlaces] = useState(existing ? existing.practicePlaces || [] : null);
@@ -13599,7 +13598,6 @@ function YouthNoteForm({ orgId, player, onSaved, guardianCount }) {
       return cur.includes(k) ? (cur.length === 1 ? null : cur.filter((x) => x !== k)) : [...cur, k];
     });
   const toggleSite = (k) => setSites((p) => (p.includes(k) ? p.filter((x) => x !== k) : [...p, k]));
-  const noConsent = !consent.loading && consent.rows.length === 0;
   const missing = [];
   if (places === null) missing.push("練習した場所");
   if (hasPain === null) missing.push("痛いところ");
@@ -13663,11 +13661,6 @@ function YouthNoteForm({ orgId, player, onSaved, guardianCount }) {
   return (
     <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm" data-testid="youth-note-form">
       <p className="text-base font-bold text-slate-800 mb-2">今日の練習ノート</p>
-      {noConsent && (
-        <p className="text-sm font-bold text-amber-800 bg-amber-100 rounded-lg px-3 py-3 mb-3" data-testid="youth-no-consent">
-          おうちの人の同意がまだです
-        </p>
-      )}
       {sent && (
         <div className="bg-green-50 border border-green-200 rounded-xl px-4 py-3 mb-3 space-y-0.5" data-testid="youth-sent">
           <p className="text-sm font-bold text-green-700 flex items-center gap-1.5">
@@ -13783,7 +13776,7 @@ function YouthNoteForm({ orgId, player, onSaved, guardianCount }) {
       <button
         type="button"
         onClick={submit}
-        disabled={busy || noConsent || consent.loading}
+        disabled={busy}
         className="w-full min-h-[52px] rounded-xl bg-blue-600 text-white text-base font-bold disabled:opacity-40"
         data-testid="youth-submit"
       >
@@ -14119,16 +14112,6 @@ function YouthFamilyPanel({ orgId, player, setCoachPlayers }) {
     return () => clearInterval(t);
   }, [player.id]);
 
-  const recordPaper = async () => {
-    const ok = await askConfirm("紙で同意をもらったと記録しますか？", { okLabel: "記録する" });
-    if (!ok) return;
-    try {
-      await sbRpc("youth_consent_record_paper", { p_player_id: player.id, p_role: staffRole || null });
-      consent.reload();
-    } catch (err) {
-      setError(errText(err));
-    }
-  };
   const makeInvite = async () => {
     try {
       setInvite(await sbRpc("guardian_invite_create", { p_player_id: player.id }));
@@ -14174,25 +14157,16 @@ function YouthFamilyPanel({ orgId, player, setCoachPlayers }) {
   return (
     <div className="space-y-4" data-testid="youth-family-panel">
       {error && <p className="text-xs text-red-500">{error}</p>}
-      <div className={card}>
-        <p className="text-sm font-bold text-slate-700">保護者の同意</p>
-        {consent.loading ? (
-          <p className="text-xs text-slate-400">読み込み中</p>
-        ) : latestConsent ? (
+      {latestConsent && (
+        <div className={card}>
+          <p className="text-sm font-bold text-slate-700">保護者の同意</p>
           <p className="text-sm text-green-700" data-testid="consent-status">
             同意あり：{latestConsent.method === "paper" ? "紙" : `アプリ（${latestConsent.guardian_name || "保護者"}）`}・
             {new Date(latestConsent.created_at).toLocaleDateString("ja-JP")}
             {latestConsent.version ? `・第${latestConsent.version}版` : ""}
           </p>
-        ) : (
-          <p className="text-sm font-bold text-amber-700" data-testid="consent-status">まだ同意がありません。この子は練習ノートを送れません。</p>
-        )}
-        {!consent.loading && (
-          <button onClick={recordPaper} className="min-h-[40px] px-4 rounded-lg border border-slate-300 text-sm font-bold text-slate-700" data-testid="consent-paper">
-            紙で同意をもらった
-          </button>
-        )}
-      </div>
+        </div>
+      )}
 
       <div className={card}>
         <p className="text-sm font-bold text-slate-700">保護者</p>

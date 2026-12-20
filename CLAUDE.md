@@ -279,7 +279,7 @@ normalizePlayer / normalizeSlot
 - **子どもの画面**（`YouthPlayerHome`）：練習ノート（`YouthNoteForm`。場所・内容・痛み・痛いところ・疲れ・気分・動画1本）／きろく／栄養／その他。
   PHASE・GATE・プロトコルは出さない。1人1日1件（その日のうちは直せる＝同じ日の日報を書き換える）。列は `reports.practice_places`・`practice_content`、ほかは既存の列（vas・fatigue・mental・report_pain_sites・attachment_id）。
   痛いところは `y_` で始まる部位（仮。`YOUTH_PAIN_SITES`）。
-- **同意**：`youth_consents`（アプリで／紙で）。育成チームの子は同意がないと日報を保存できない（DB のトリガー `resprint_youth_consent_gate`）。文面は管理者が `admin_set_youth_consent`（**未登録。作者の文面待ち**）。
+- **同意**：`youth_consents`（アプリで／紙で）。v55・v15.51（作者の指示 2026-12-20）から、同意がなくても子どもは練習ノートを送れる（トリガー `resprint_youth_consent_gate` を外した）。指導者の「紙で同意をもらった」も外した。保護者の登録時の同意は残る。文面は管理者が `admin_set_youth_consent`（**未登録。作者の文面待ち**）。
 - **保護者**：組織のメンバーにしない。指導者が子どもごとに招待コード（14日・何人でも）→ `/#family=<コード>` で同意して登録（`guardian_links`）。
   保護者が読むのは `guardian_*` の関数（自分の子か必ず確かめる）と、自分の子のフォルダの写真・動画（storage のポリシー）だけ。表を直接読んでも何も返らない（`npm run test:db` の [v54]）。
   端末には `resprint.guardian` を保存（保護者として登録済み）。
@@ -323,6 +323,7 @@ GitHub Actions の **「本番DBに反映」**（`.github/workflows/db-apply.yml
 | v20_org_template | **適用済み（2026-09-28）** | 新しい組織に `default` のプロトコル・種目・段階・Phase別メニューを自動コピー。`phase_menus` の Phase 上限を 5→20 |
 | v45_phase_advance_notice | **未適用（2026-12-05 に確認。作者の判断で当面は適用しない）** | 選手が次の PHASE に進んだら（`phase_advances` に行が入ったら）指導者へ「選手が次の PHASE に進みました」を送るトリガー。トリガーの追加だけ。戻し方はファイルの冒頭 |
 | v50_jiss_degree | **適用（2026-12-12）** | `jiss_grade` の制約を度つきの値に付け替え（`I`・`II-1`〜`III-3`、度なしの `II`/`III` も当面受け付ける）。制約だけ。戻し方はファイルの冒頭 |
+| v55_youth_no_consent_gate | **適用（2026-12-20）** | 育成の同意のトリガーを外す（同意なしで練習ノートを送れる）。Supabase コネクタの execute_sql で適用（控え「v55 の前」） |
 | v54_youth | **適用（2026-12-18）** | 育成年代：`organizations.team_type`・`guardian_enabled`、`reports.practice_places`・`practice_content`、`guardian_links`・`youth_consents`・`guardian_messages`、`resprint_private.guardian_invites`・`youth_consent_texts`、保護者用の関数・storage の読み取り、相談先の追加。追加だけ（相談の kind の制約は今の値を含む形に付け替え）。戻し方はファイルの冒頭 |
 | v53_signup_links | **適用（2026-12-13）** | 組織作成用リンク：`resprint_private.org_signup_links`、`admin_signup_link_create/list/revoke`、`signup_check`、`signup_create_org`。組織を作る処理を `resprint_private.create_org` にまとめた（`admin_create_org` の中身は v52 と同じ）。追加と置き換えだけ。戻し方はファイルの冒頭 |
 | v52_outside_teams | **適用（2026-12-12）** | 写真・動画（`attachments` バケット）を非公開に（アプリは `useAttachmentUrl` で期限つきの URL をもらって出す。保存してある URL は書き換えない）。新しい組織のコピー元を keiotf に（`resprint_template_org`）、`admin_import_protocols`。戻し方はファイルの冒頭 |
@@ -432,10 +433,10 @@ grep -c "ConsultationRequestCard" src/App.jsx   # 2（定義＋使用）なら�
 公開の確認は、本番の JS に番号が入っているかで行う（`curl` で `/assets/index-*.js` を取り、`v15.14` を探す）。
 
 ```js
-const APP_BUILD = "v15.50";
+const APP_BUILD = "v15.51";
 ```
 
-本番に出ているのは `v15.50`（2026-12-20 公開）。
+本番に出ているのは `v15.51`（2026-12-20 公開）。
 
 過去に「全く改善されてない」が3回続き、原因が
 **App.jsx をリポジトリ直下に置いていて `src/` に入っていなかった**ことだった。
