@@ -373,7 +373,7 @@ function errText(err) {
 
 // 画面右上に表示するビルド識別子。
 // デプロイが反映されているかを一目で確認するためのもの。
-const APP_BUILD = "v15.53";
+const APP_BUILD = "v15.54";
 // 種目の動画の「共通の動画」を書き換えられる組織（v51。ほかの組織の指導者が登録した動画は、その組織にだけ出る）
 const VIDEO_MASTER_ORG = "keiotf";
 
@@ -13382,9 +13382,9 @@ const YOUTH_NOTICE_GUARDIAN =
 const YOUTH_NOTICE_VIDEO = "自分だけが映るように撮ろう。学校で撮るときは、学校の決まりを守ろう。";
 const YOUTH_NOTICE_DOCTOR = "医師への相談でも、診断や薬の処方は行いません。";
 const CONSULT_TARGETS = [
-  { key: "nutritionist", label: "栄養士" },
+  // 育成チームの個別相談は医師とフィジカルトレーナー（作者の指示 2026-12-20：栄養士ではなく医師に）
+  { key: "doctor", label: "医師" },
   { key: "physical_trainer", label: "フィジカルトレーナー" },
-  // 医師（doctor）は、作者が公開を決めるまで出さない（09-24 の方針のまま）
 ];
 const CONSULT_LABELS = { nutritionist: "栄養士", physical_trainer: "フィジカルトレーナー", doctor: "医師", coach: "コーチ", trainer: "トレーナー", video_review: "動画評価" };
 
@@ -14254,7 +14254,7 @@ function YouthFamilyPanel({ orgId, player, setCoachPlayers }) {
 
 function ConsultRequestForm({ title, onSubmit, polite = true }) {
   const [open, setOpen] = useState(false);
-  const [kind, setKind] = useState("nutritionist");
+  const [kind, setKind] = useState("doctor");
   const [note, setNote] = useState("");
   const [preferred, setPreferred] = useState("");
   const [busy, setBusy] = useState(false);
@@ -14292,6 +14292,7 @@ function ConsultRequestForm({ title, onSubmit, polite = true }) {
               </ChoiceChip>
             ))}
           </div>
+          <p className="text-xs text-slate-500" data-testid="consult-doctor-notice">{YOUTH_NOTICE_DOCTOR}</p>
           <textarea value={note} onChange={(e) => setNote(e.target.value.slice(0, 1000))} rows={3} placeholder="相談したいこと" className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
           <input value={preferred} onChange={(e) => setPreferred(e.target.value.slice(0, 200))} placeholder="希望の日時（なくてもかまいません）" className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
           <button onClick={submit} disabled={busy} className="w-full min-h-[44px] rounded-lg bg-blue-600 text-white text-sm font-bold disabled:opacity-40">
