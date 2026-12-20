@@ -1322,6 +1322,11 @@ ok(!(await as(Y_COACH, "delete from guardian_links where player_id = 'y-b'")).er
 await db.exec("delete from app_settings where org_id = 'youth54'"); await db.exec("delete from players where org_id = 'youth54'");
 ok((await db.query("select count(*)::int n from guardian_links where player_id like 'y-%'")).rows[0].n === 0, "[v54] 子どもを一覧から消すと、保護者の結びつきも消える");
 
+// ===== v55：同意がなくても練習ノートを送れる =====
+ok(!(await run("supabase_migration_v55_youth_no_consent_gate.sql")), "[v55] 適用 1 回目");
+ok(!(await run("supabase_migration_v55_youth_no_consent_gate.sql")), "[v55] 適用 2 回目（冪等）");
+ok(Number((await db.query("select count(*)::int n from pg_trigger where tgname = 'resprint_youth_consent_gate'")).rows[0].n) === 0, "[v55] 同意のトリガーが外れている");
+
 // ===== ④ finalize =====
 ok(!(await run("supabase_migration_v17_finalize.sql")), "[④] v17_finalize の実行 1 回目");
 ok(!(await run("supabase_migration_v17_finalize.sql")), "[④] v17_finalize の実行 2 回目（冪等）");
