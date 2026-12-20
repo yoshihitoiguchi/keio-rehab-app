@@ -373,7 +373,7 @@ function errText(err) {
 
 // 画面右上に表示するビルド識別子。
 // デプロイが反映されているかを一目で確認するためのもの。
-const APP_BUILD = "v15.56";
+const APP_BUILD = "v15.57";
 // 種目の動画の「共通の動画」を書き換えられる組織（v51。ほかの組織の指導者が登録した動画は、その組織にだけ出る）
 const VIDEO_MASTER_ORG = "keiotf";
 
@@ -14127,7 +14127,13 @@ function YouthPlayerHome({ orgId, player, setMyPlayer, onLogout }) {
 function YouthTeamList({ players, selectedId, onSelect }) {
   const settings = useConditionSettings();
   const today = todayStr();
-  const rows = players
+  // 怪我人／怪我をしていない人（一般チームと同じ分け方。怪我の登録・復帰の記録で移る。作者の指示 2026-12-20）
+  const injured = players.filter((p) => isInjured(p));
+  const healthy = players.filter((p) => !isInjured(p));
+  const [viewState, setView] = useState(null);
+  const view = viewState || (injured.length === 0 && healthy.length > 0 ? "healthy" : "injured");
+  const shown = view === "injured" ? injured : healthy;
+  const rows = shown
     .map((p) => {
       const f = youthPainFlag(p, settings.criteria, today);
       // 休みの日は書かなくてよいので、記録のない子を上に寄せたり目立たせたりしない（作者の指示 2026-12-20）
@@ -14138,9 +14144,24 @@ function YouthTeamList({ players, selectedId, onSelect }) {
   const c = settings.criteria || {};
   return (
     <div className="bg-white rounded-xl border border-slate-200 overflow-hidden h-fit print:hidden" data-testid="youth-team-list">
+      <div className="flex border-b border-slate-200">
+        {[
+          ["injured", "怪我人", injured.length],
+          ["healthy", "怪我をしていない人", healthy.length],
+        ].map(([k, label, n]) => (
+          <button
+            key={k}
+            onClick={() => setView(k)}
+            className={`flex-1 text-xs font-bold py-2.5 ${view === k ? "text-blue-700 border-b-2 border-blue-600" : "text-slate-400"}`}
+            data-testid={`youth-list-${k}`}
+          >
+            {label} ({n})
+          </button>
+        ))}
+      </div>
       <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
-        <p className="text-sm font-bold text-slate-700">チームの子ども ({players.length})</p>
-        <p className="text-xs text-slate-500">今日の記録 {recorded}/{players.length}</p>
+        <p className="text-sm font-bold text-slate-700">{view === "injured" ? "怪我人" : "復帰者を含む"} {shown.length}名</p>
+        <p className="text-xs text-slate-500">今日の記録 {recorded}/{shown.length}</p>
       </div>
       <ul className="divide-y divide-slate-100">
         {rows.map(({ p, today: t, hit }) => (
@@ -14173,7 +14194,9 @@ function YouthTeamList({ players, selectedId, onSelect }) {
             </button>
           </li>
         ))}
-        {!rows.length && <li className="px-4 py-6 text-sm text-slate-400 text-center">子どもが登録されていません</li>}
+        {!rows.length && (
+          <li className="px-4 py-6 text-sm text-slate-400 text-center">{view === "injured" ? "怪我人はいません" : "子どもが登録されていません"}</li>
+        )}
       </ul>
       <div className="px-4 py-3 border-t border-slate-100 space-y-1">
         <p className="text-[11px] text-slate-500">

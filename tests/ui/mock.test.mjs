@@ -1786,7 +1786,10 @@ try {
     ];
     const p = await newPage(st);
     await coachLogin(p); await sleep(600);
-    ok(!!(await p.$('[data-testid="youth-team-list"]')), "育成チームは全員を1つの一覧に");
+    ok(!!(await p.$('[data-testid="youth-team-list"]')) && (await p.$eval('[data-testid="youth-list-healthy"]', (e) => e.innerText)).includes("(3)"), "育成チームも 怪我人／怪我をしていない人 のタブ（怪我人がいなければ 怪我をしていない人 を開く）");
+    await p.click('[data-testid="youth-list-injured"]'); await sleep(200);
+    ok((await p.$eval('[data-testid="youth-team-list"]', (e) => e.innerText)).includes("怪我人はいません"), "怪我人タブに切り替えられる");
+    await p.click('[data-testid="youth-list-healthy"]'); await sleep(200);
     const order = await p.$$eval('[data-testid^="youth-row-"]', (els) => els.map((e) => [e.dataset.testid.replace("youth-row-", ""), e.dataset.flag]));
     ok(order[0]?.[0] === "p-1" && order[0][1] === "1" && order[1]?.[0] === "p-2" && order[2]?.[0] === "p-3", "目立つ子（A）が上、ほかは名前の順（記録のない子を上に寄せない） " + JSON.stringify(order));
     const rowC = await p.$eval('[data-testid="youth-row-p-3"]', (e) => e.innerText);
