@@ -1337,6 +1337,20 @@ ok(!(await run("supabase_migration_v57_guardian_message_reactions.sql")), "[v57]
     ok(gr?.find((r) => r.id === rep)?.reactions?.some((x) => x.kind === "good"), "[v57] 保護者の練習ノートにスタンプが出る");
   }
 }
+// ===== v58：育成チームには日報のお知らせを送らない =====
+ok(!(await run("supabase_migration_v58_youth_no_report_reminder.sql")), "[v58] 適用 1 回目");
+ok(!(await run("supabase_migration_v58_youth_no_report_reminder.sql")), "[v58] 適用 2 回目（冪等）");
+{
+  const pb = (await db.query("select is_demo, completed_at from players where id = 'p-b1'")).rows[0];
+  await db.exec("delete from net.calls; delete from resprint_private.reminder_log; update players set is_demo = false where id = 'p-b1'; delete from reports where player_id = 'p-b1' and date = '2026-12-15'");
+  const rr = async (ts) => (await db.query(`select resprint_private.run_report_reminders_at('${ts}'::timestamptz) n`)).rows[0].n;
+  await db.exec("update organizations set team_type = 'youth' where id = 'comm-b'");
+  ok(await rr("2026-12-15 11:00+00") === 0, "[v58] 育成チームの子には「今日の日報がまだです」を送らない");
+  await db.exec("update organizations set team_type = 'general' where id = 'comm-b'; delete from resprint_private.reminder_log");
+  ok(await rr("2026-12-15 11:00+00") === 1, "[v58] 一般チームには今までどおり送る");
+  await db.query("update players set is_demo = $1, completed_at = $2 where id = 'p-b1'", [pb.is_demo, pb.completed_at]);
+  await db.exec("delete from net.calls; delete from resprint_private.reminder_log");
+}
 // 動画の一覧（栄養）
 await db.exec("insert into app_settings (org_id, key, value) values ('youth54','nutrition_videos','[{\"title\":\"朝ごはん\",\"url\":\"https://www.youtube.com/watch?v=x\"}]')");
 ok(/朝ごはん/.test(one(await as(PG_A, "select public.guardian_nutrition_videos('y-a')")) || ""), "[v54] 保護者は栄養の動画の一覧を読める");

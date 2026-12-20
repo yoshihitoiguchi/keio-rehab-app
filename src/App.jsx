@@ -373,7 +373,7 @@ function errText(err) {
 
 // 画面右上に表示するビルド識別子。
 // デプロイが反映されているかを一目で確認するためのもの。
-const APP_BUILD = "v15.55";
+const APP_BUILD = "v15.56";
 // 種目の動画の「共通の動画」を書き換えられる組織（v51。ほかの組織の指導者が登録した動画は、その組織にだけ出る）
 const VIDEO_MASTER_ORG = "keiotf";
 
@@ -13905,7 +13905,7 @@ function YouthNotesList({ reports, emptyText = "まだ記録がありません",
 
 function NutritionVideoList({ videos }) {
   const list = (videos || []).filter((v) => v && safeHref(v.url));
-  if (!list.length) return <p className="text-sm text-slate-400 text-center py-6">まだ動画がありません</p>;
+  if (!list.length) return <p className="text-sm text-slate-400 text-center py-6">栄養の動画は準備中です</p>;
   return (
     <ul className="space-y-3" data-testid="nutrition-videos">
       {list.map((v, i) => {
@@ -13959,9 +13959,9 @@ const YOUTH_GUIDES = {
     title: "練習ノートの使い方",
     steps: [
       { icon: Pencil, head: "練習ノートを書こう", text: "練習のあとに、場所 → 痛いところ → 体の疲れ → 気分 をえらんで「送る」。" },
-      { icon: CalendarDays, head: "休みの日も1回", text: "練習がない日は、場所で「休み」をえらぼう。その日のうちなら何回でも直せる。" },
+      { icon: CalendarDays, head: "休みの日は書かなくていい", text: "練習がない日は書かなくてもだいじょうぶ。書いた日は、その日のうちなら何回でも直せる。" },
       { icon: History, head: "きろく", text: "これまでの練習ノートが見られる。指導者からのスタンプもここに出る。" },
-      { icon: Youtube, head: "栄養", text: "食事の動画を見よう。" },
+      { icon: Youtube, head: "栄養", text: "栄養の動画は準備中です。" },
       { icon: Bell, head: "その他", text: "通知をオンにすると、お知らせが届く。" },
     ],
     notice: YOUTH_NOTICE_CHILD,
@@ -13971,7 +13971,7 @@ const YOUTH_GUIDES = {
     steps: [
       { icon: BookOpen, head: "練習ノート", text: "お子さんの練習ノート・動画と、指導者のスタンプを見られます。" },
       { icon: MessageCircle, head: "やり取り", text: "指導者とメッセージをやり取りできます。お子さんの画面には出ません。" },
-      { icon: Youtube, head: "栄養", text: "チームの栄養の動画を見られます。" },
+      { icon: Youtube, head: "栄養", text: "栄養の動画は準備中です。" },
       { icon: Stethoscope, head: "相談", text: "医師・フィジカルトレーナーへの個別相談を申し込めます。" },
       { icon: MoreHorizontal, head: "その他", text: "きょうだいの追加、ログアウト、この使い方。" },
     ],
@@ -14130,7 +14130,8 @@ function YouthTeamList({ players, selectedId, onSelect }) {
   const rows = players
     .map((p) => {
       const f = youthPainFlag(p, settings.criteria, today);
-      return { p, ...f, group: f.hit ? 0 : f.today ? 2 : 1 };
+      // 休みの日は書かなくてよいので、記録のない子を上に寄せたり目立たせたりしない（作者の指示 2026-12-20）
+      return { p, ...f, group: f.hit ? 0 : 1 };
     })
     .sort((a, b) => a.group - b.group || a.p.name.localeCompare(b.p.name, "ja"));
   const recorded = rows.filter((r) => r.today).length;
@@ -14160,9 +14161,7 @@ function YouthTeamList({ players, selectedId, onSelect }) {
                     {placesText(t.practicePlaces)}
                     {t.practiceContent ? `　${t.practiceContent.slice(0, 24)}${t.practiceContent.length > 24 ? "…" : ""}` : ""}
                   </p>
-                ) : (
-                  <p className="text-xs font-bold text-slate-400">記録なし</p>
-                )}
+                ) : null}
               </div>
               <div className="flex items-center gap-1 shrink-0">
                 {p.guardianSupportStatus === "unresolved" && (

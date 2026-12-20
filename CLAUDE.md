@@ -276,6 +276,7 @@ normalizePlayer / normalizeSlot
   **一般チームの画面・データ・動きは変えない**（育成のコードは `useIsYouth()` が true のときだけ動く）。
 - **練習ノートはシンプルに**（v15.50。作者の指示 2026-12-20「日々の日報はできるだけシンプルに」）：場所（学校・クラブ・そのほか・休み）→ 痛いところはある？（ない／ある。あるときだけ部位と痛さ すこし・けっこう・とても）→ 体の疲れ（元気・ふつう・つかれた）→ 気分の顔 → ひとこと・動画はなくてもいい（動画は「動画をつける」で開く）。最短4タップ。
   痛さ・疲れの3段階は今までの 0〜10 の列に 2・5・8 で保存（`YOUTH_PAIN_LEVELS`・`YOUTH_FATIGUE_LEVELS`）。表示は `youthLevelOf`（0〜3／4〜6／7〜10）で言葉に戻す。休みは `practice_places` が空の配列。DB の変更なし。注記（`YOUTH_NOTICE_CHILD`）は入力に関係なく送るボタンの上に常に出す。
+- **休みの日は書かなくてよい**（v15.56・v58。作者の指示 2026-12-20）：育成チームには日報のお知らせ（「今日の日報がまだです」）を送らない。指導者の一覧で記録のない子を上に寄せたり「記録なし」を出したりしない（目立たせるのは痛みの基準に当たった子だけ）。栄養の動画が未登録のときは「栄養の動画は準備中です」。
 - **子どもの画面**（`YouthPlayerHome`）：練習ノート（`YouthNoteForm`。場所・内容・痛み・痛いところ・疲れ・気分・動画1本）／きろく／栄養／その他。
   PHASE・GATE・プロトコルは出さない。1人1日1件（その日のうちは直せる＝同じ日の日報を書き換える）。列は `reports.practice_places`・`practice_content`、ほかは既存の列（vas・fatigue・mental・report_pain_sites・attachment_id）。
   痛いところは `y_` で始まる部位（`YOUTH_PAIN_SITES`）：足の裏・かかと・足首・すね・ひざ・もも（前）・もも（裏）・腰・おしり・肩・ひじ・そのほか。v15.53（作者の指示 2026-12-20）で かかと・足の裏・肩・ひじ と左右を追加。左右のある部位は `キー_l`／`キー_r`（例 `y_knee_l`）で保存し、表示は「ひざ（左）」。左右なしの古いキーも読める。
@@ -325,6 +326,7 @@ GitHub Actions の **「本番DBに反映」**（`.github/workflows/db-apply.yml
 | v20_org_template | **適用済み（2026-09-28）** | 新しい組織に `default` のプロトコル・種目・段階・Phase別メニューを自動コピー。`phase_menus` の Phase 上限を 5→20 |
 | v45_phase_advance_notice | **未適用（2026-12-05 に確認。作者の判断で当面は適用しない）** | 選手が次の PHASE に進んだら（`phase_advances` に行が入ったら）指導者へ「選手が次の PHASE に進みました」を送るトリガー。トリガーの追加だけ。戻し方はファイルの冒頭 |
 | v50_jiss_degree | **適用（2026-12-12）** | `jiss_grade` の制約を度つきの値に付け替え（`I`・`II-1`〜`III-3`、度なしの `II`/`III` も当面受け付ける）。制約だけ。戻し方はファイルの冒頭 |
+| v58_youth_no_report_reminder | **適用（2026-12-20）** | 育成チームの子には「今日の日報がまだです」を送らない（`run_report_reminders_at()` で `team_type='youth'` を除く）。関数の置き換えだけ |
 | v57_guardian_message_reactions | **適用（2026-12-20）** | `guardian_message_reactions`（保護者のメッセージへの指導者のスタンプ）、`guardian_messages_list()`・`guardian_reports()` が reactions を返す。追加と関数の置き換えだけ |
 | v56_youth_doctor_consult | **適用（2026-12-20）** | 保護者の相談 `guardian_consult_request()` が医師（doctor）を受け付ける。関数の置き換えだけ |
 | v55_youth_no_consent_gate | **適用（2026-12-20）** | 育成の同意のトリガーを外す（同意なしで練習ノートを送れる）。Supabase コネクタの execute_sql で適用（控え「v55 の前」） |
@@ -437,10 +439,10 @@ grep -c "ConsultationRequestCard" src/App.jsx   # 2（定義＋使用）なら�
 公開の確認は、本番の JS に番号が入っているかで行う（`curl` で `/assets/index-*.js` を取り、`v15.14` を探す）。
 
 ```js
-const APP_BUILD = "v15.55";
+const APP_BUILD = "v15.56";
 ```
 
-本番に出ているのは `v15.55`（2026-12-20 公開）。
+本番に出ているのは `v15.56`（2026-12-20 公開）。
 
 過去に「全く改善されてない」が3回続き、原因が
 **App.jsx をリポジトリ直下に置いていて `src/` に入っていなかった**ことだった。
