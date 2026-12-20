@@ -279,7 +279,7 @@ normalizePlayer / normalizeSlot
 - **子どもの画面**（`YouthPlayerHome`）：練習ノート（`YouthNoteForm`。場所・内容・痛み・痛いところ・疲れ・気分・動画1本）／きろく／栄養／その他。
   PHASE・GATE・プロトコルは出さない。1人1日1件（その日のうちは直せる＝同じ日の日報を書き換える）。列は `reports.practice_places`・`practice_content`、ほかは既存の列（vas・fatigue・mental・report_pain_sites・attachment_id）。
   痛いところは `y_` で始まる部位（仮。`YOUTH_PAIN_SITES`）。
-- **同意**：`youth_consents`（アプリで／紙で）。v55・v15.51（作者の指示 2026-12-20）から、同意がなくても子どもは練習ノートを送れる（トリガー `resprint_youth_consent_gate` を外した）。指導者の「紙で同意をもらった」も外した。保護者の登録時の同意は残る。文面は管理者が `admin_set_youth_consent`（**未登録。作者の文面待ち**）。
+- **同意**：`youth_consents`（アプリで／紙で）。v55・v15.51（作者の指示 2026-12-20）から、同意がなくても子どもは練習ノートを送れる（トリガー `resprint_youth_consent_gate` を外した）。指導者の「紙で同意をもらった」も外した。v15.52 で同意に関する画面はすべて削除（保護者の登録画面の同意の文面・チェック、指導者の保護者タブの同意の表示）。DB の表と関数は残してある（使っていない）。文面は管理者が `admin_set_youth_consent`（**未登録。作者の文面待ち**）。
 - **保護者**：組織のメンバーにしない。指導者が子どもごとに招待コード（14日・何人でも）→ `/#family=<コード>` で同意して登録（`guardian_links`）。
   保護者が読むのは `guardian_*` の関数（自分の子か必ず確かめる）と、自分の子のフォルダの写真・動画（storage のポリシー）だけ。表を直接読んでも何も返らない（`npm run test:db` の [v54]）。
   端末には `resprint.guardian` を保存（保護者として登録済み）。
@@ -433,10 +433,10 @@ grep -c "ConsultationRequestCard" src/App.jsx   # 2（定義＋使用）なら�
 公開の確認は、本番の JS に番号が入っているかで行う（`curl` で `/assets/index-*.js` を取り、`v15.14` を探す）。
 
 ```js
-const APP_BUILD = "v15.51";
+const APP_BUILD = "v15.52";
 ```
 
-本番に出ているのは `v15.51`（2026-12-20 公開）。
+本番に出ているのは `v15.52`（2026-12-20 公開）。
 
 過去に「全く改善されてない」が3回続き、原因が
 **App.jsx をリポジトリ直下に置いていて `src/` に入っていなかった**ことだった。

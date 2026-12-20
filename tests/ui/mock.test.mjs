@@ -1791,7 +1791,7 @@ try {
     ok(!!(await p.$('[data-testid="youth-notes-panel"] video')), "A の行から練習ノートと動画を開ける");
     const clickExact = async (label) => { for (const e of await p.$$("button")) { if ((await e.evaluate((n) => n.innerText.trim())) === label) { await e.evaluate((n) => n.scrollIntoView({ block: "center" })); await e.click(); return; } } throw new Error("ボタンが見つからない: " + label); };
     await clickExact("保護者"); await sleep(600);
-    ok(!(await p.$('[data-testid="consent-paper"]')) && !(await text(p)).includes("紙で同意をもらった"), "「紙で同意をもらった」は出ない");
+    ok(!(await text(p)).includes("同意"), "保護者タブに同意の項目は出ない");
     await p.click('[data-testid="guardian-invite-create"]'); await sleep(500);
     ok((await p.$eval('[data-testid="guardian-invite"]', (e) => e.innerText)).includes("abcd2345ef"), "保護者の招待コードを出せる");
     await p.type('textarea[aria-label="保護者へのメッセージ"]', "最近どうですか");
@@ -1812,11 +1812,11 @@ try {
     const p = await newPage(st);
     await p.goto(BASE + "#family=abcd2345ef", { waitUntil: "networkidle0" }); await sleep(800);
     let t = await text(p);
-    ok(t.includes("山田 太郎") && t.includes("同意の文面（仮）"), "招待リンクを開くと、だれの保護者かと同意の文面が出る");
+    ok(t.includes("山田 太郎") && !t.includes("同意"), "招待リンクを開くと、だれの保護者かが出る・同意の項目はない");
     ok(t.includes("アプリは診断をしません。医師への相談でも、診断や薬の処方は行いません。"), "保護者の注記が出ている");
-    await p.click('[data-testid="guardian-agree"]'); await p.type('[data-testid="guardian-name"]', "母");
+    await p.type('[data-testid="guardian-name"]', "母");
     await p.click('[data-testid="guardian-join-submit"]'); await sleep(1000);
-    ok(st.redeem?.p_consent_version === 1 && st.redeem.p_name === "母", "同意の版と名前を付けて登録する");
+    ok(st.redeem?.p_name === "母", "名前を付けて登録する");
     t = await text(p);
     ok(!!(await p.$('[data-testid="guardian-home"]')) && t.includes("ダッシュ") && !!(await p.$('[data-testid="guardian-notes"] video')), "保護者は子どもの練習ノートと動画を見られる");
     ok(st.grArgs?.p_player_id === "p-1", "保護者が読むのは自分の子の記録だけ（関数に子どものIDを渡す）");
