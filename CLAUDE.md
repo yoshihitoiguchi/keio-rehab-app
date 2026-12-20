@@ -285,6 +285,8 @@ normalizePlayer / normalizeSlot
   端末には `resprint.guardian` を保存（保護者として登録済み）。
 - **保護者とのやり取り**：`guardian_messages`（選手のチャット `messages` とは別。子どもの画面には出さない）。未対応／解決済みは `players.guardian_support_status`。一斉の声かけは家庭ごとに1行ずつ入る。
 - **個別相談**：`consultation_requests` に医師・フィジカルトレーナー（v15.54・v56。作者の指示 2026-12-20「栄養士ではなく医師に個別相談できる形に」。育成チームだけ。一般チームの医師への相談は今までどおり出さない）。相談の画面には `YOUTH_NOTICE_DOCTOR` を常に出す。「相談を受けた専門家だけが見られる」は、組織の中の役割分けがサーバーにないので未実装。
+- **スタンプ**（v15.55・v57。作者の指示 2026-12-20）：指導者が子どもの練習ノート（`report_reactions`、v39 と同じ表）と保護者からのメッセージ（`guardian_message_reactions`）に 確認しました／いいね／がんばろう を付ける。子どもは「きろく」で、保護者は練習ノートとやり取りで見るだけ。
+- **使い方のページ**（v15.55。作者の指示 2026-12-20）：育成チームの子ども・保護者・指導者に、最初に1回、全画面の使い方（`YouthGuide`・`YOUTH_GUIDES`）を出す。端末に `resprint.youthGuideSeen.<child|guardian|staff>` を保存。「その他」の「使い方」からいつでも開ける。
 - **目立たせる条件**：コンディションの設定の痛みの基準（`pain_min`・`pain_days`）をそのまま使う（仮の値）。行の色を変えるだけ。
 - 怪我として登録（育成チーム）：主治医の診断と運動療法の許可のチェックがないと登録できない（画面だけ）。
 - 未確定（作者に確認）：目立たせる条件・痛いところの選択肢・動画の上限（仮：60秒・50MB・90日）・通知の方法・子どもが保護者のやり取りを見るか・同意の本文・相談の有料化と医師への相談の公開。
@@ -323,6 +325,7 @@ GitHub Actions の **「本番DBに反映」**（`.github/workflows/db-apply.yml
 | v20_org_template | **適用済み（2026-09-28）** | 新しい組織に `default` のプロトコル・種目・段階・Phase別メニューを自動コピー。`phase_menus` の Phase 上限を 5→20 |
 | v45_phase_advance_notice | **未適用（2026-12-05 に確認。作者の判断で当面は適用しない）** | 選手が次の PHASE に進んだら（`phase_advances` に行が入ったら）指導者へ「選手が次の PHASE に進みました」を送るトリガー。トリガーの追加だけ。戻し方はファイルの冒頭 |
 | v50_jiss_degree | **適用（2026-12-12）** | `jiss_grade` の制約を度つきの値に付け替え（`I`・`II-1`〜`III-3`、度なしの `II`/`III` も当面受け付ける）。制約だけ。戻し方はファイルの冒頭 |
+| v57_guardian_message_reactions | **適用（2026-12-20）** | `guardian_message_reactions`（保護者のメッセージへの指導者のスタンプ）、`guardian_messages_list()`・`guardian_reports()` が reactions を返す。追加と関数の置き換えだけ |
 | v56_youth_doctor_consult | **適用（2026-12-20）** | 保護者の相談 `guardian_consult_request()` が医師（doctor）を受け付ける。関数の置き換えだけ |
 | v55_youth_no_consent_gate | **適用（2026-12-20）** | 育成の同意のトリガーを外す（同意なしで練習ノートを送れる）。Supabase コネクタの execute_sql で適用（控え「v55 の前」） |
 | v54_youth | **適用（2026-12-18）** | 育成年代：`organizations.team_type`・`guardian_enabled`、`reports.practice_places`・`practice_content`、`guardian_links`・`youth_consents`・`guardian_messages`、`resprint_private.guardian_invites`・`youth_consent_texts`、保護者用の関数・storage の読み取り、相談先の追加。追加だけ（相談の kind の制約は今の値を含む形に付け替え）。戻し方はファイルの冒頭 |
@@ -434,10 +437,10 @@ grep -c "ConsultationRequestCard" src/App.jsx   # 2（定義＋使用）なら�
 公開の確認は、本番の JS に番号が入っているかで行う（`curl` で `/assets/index-*.js` を取り、`v15.14` を探す）。
 
 ```js
-const APP_BUILD = "v15.54";
+const APP_BUILD = "v15.55";
 ```
 
-本番に出ているのは `v15.54`（2026-12-20 公開）。
+本番に出ているのは `v15.55`（2026-12-20 公開）。
 
 過去に「全く改善されてない」が3回続き、原因が
 **App.jsx をリポジトリ直下に置いていて `src/` に入っていなかった**ことだった。

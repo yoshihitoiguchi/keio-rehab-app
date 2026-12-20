@@ -122,6 +122,11 @@ function respond(st, url, method, body) {
     const pid = /player_id=eq\.([^&]+)/.exec(decodeURIComponent(u.search))?.[1];
     return (st.gmsgs || []).filter((m) => !pid || m.player_id === pid);
   }
+  if (p === "/rest/v1/guardian_message_reactions") {
+    if (method === "POST") { const row = { id: 500 + (st.gsid = (st.gsid || 0) + 1), created_at: iso(new Date()), ...json }; st.gstamps = [...(st.gstamps || []), row]; return [row]; }
+    if (method === "DELETE") { const id = Number(/id=eq\.(\d+)/.exec(u.search)?.[1]); st.gstamps = (st.gstamps || []).filter((x) => x.id !== id); return null; }
+    return st.gstamps || [];
+  }
   if (p === "/rest/v1/media_attachments") {
     if (method === "POST") { const row = { id: 880, ...json }; st.media = [...(st.media || []), row]; return [row]; }
     return st.media || [];
@@ -253,7 +258,7 @@ async function newPage(st, { seenGuide = true, skipInstall = true, skipNotify = 
     r.respond({ status: 200, contentType: "application/json", headers: cors, body: JSON.stringify(out) });
   });
   await p.evaluateOnNewDocument((seen, skip, skipN) => { try {
-    if (seen) localStorage.setItem("resprint.guideSeen.p-1", "1");
+    if (seen) { localStorage.setItem("resprint.guideSeen.p-1", "1"); ["child", "guardian", "staff"].forEach((r) => localStorage.setItem("resprint.youthGuideSeen." + r, "1")); }
     if (skip) sessionStorage.setItem("resprint.installSkip", "1");
     if (skipN) { sessionStorage.setItem("resprint.notifySkip.player", "1"); sessionStorage.setItem("resprint.notifySkip.coach", "1"); }
   } catch {} }, seenGuide, skipInstall, skipNotify);
@@ -1771,6 +1776,7 @@ try {
     const st = youthState({
       consents: [],
       glinks: [{ id: 1, player_id: "p-1", display_name: "Aの母" }],
+      gmsgs: [{ id: 650, player_id: "p-1", sender: "guardian", guardian_name: "Aの母", content: "よろしくお願いします", created_at: iso(now) }],
       media: [{ id: 55, public_url: `${API}/storage/v1/object/public/attachments/p-1/report/1.mp4`, kind: "video" }],
       reports: [{ id: 901, player_id: "p-1", date: today, created_at: iso(now), vas: 6, fatigue: 4, mental: 5, practice_places: ["school", "club"], practice_content: "ダッシュ 30m×5", attachment_id: 55, report_pain_sites: [{ site: "y_thigh_back", intensity: 6 }] }],
     });
@@ -1791,6 +1797,8 @@ try {
     await shot(p, "youth-coach-list");
     await p.click('[data-testid="youth-row-p-1"]'); await sleep(800);
     ok(!!(await p.$('[data-testid="youth-notes-panel"] video')), "A の行から練習ノートと動画を開ける");
+    await clickText(p, "いいね", '[data-testid="youth-notes-panel"] button'); await sleep(400);
+    ok((st.reactions || []).some((x) => x.report_id === 901 && x.kind === "good"), "練習ノートにスタンプ（いいね）を押せる");
     const clickExact = async (label) => { for (const e of await p.$$("button")) { if ((await e.evaluate((n) => n.innerText.trim())) === label) { await e.evaluate((n) => n.scrollIntoView({ block: "center" })); await e.click(); return; } } throw new Error("ボタンが見つからない: " + label); };
     await clickExact("保護者"); await sleep(600);
     ok(!(await text(p)).includes("同意"), "保護者タブに同意の項目は出ない");
@@ -1799,6 +1807,8 @@ try {
     await p.type('textarea[aria-label="保護者へのメッセージ"]', "最近どうですか");
     await clickText(p, "送る", '[data-testid="youth-family-panel"] button'); await sleep(600);
     ok((st.gmsgs || []).some((m) => m.player_id === "p-1" && m.sender === "staff" && m.content === "最近どうですか"), "指導者から保護者へ送れる");
+    await clickText(p, "確認しました", '[data-testid="guardian-message-stamp-buttons"] button'); await sleep(400);
+    ok((st.gstamps || []).some((x) => x.message_id === 650 && x.kind === "seen"), "保護者のメッセージにスタンプ（確認しました）を押せる");
     await shot(p, "youth-coach-family");
     // 怪我として登録：主治医の診断と許可を確かめるまで登録できない
     await clickExact("記録"); await sleep(500);
@@ -1840,6 +1850,51 @@ try {
     ok((await text(p)).includes("アプリは診断をしません"), "どのタブでも保護者の注記が出ている");
     await shot(p, "youth-guardian-food");
     ok(await noOverflow(p) && p.errs.length === 0, "横にはみ出さない・例外なし " + p.errs.join("|"));
+    await p.close();
+  });
+
+  await step("育成：使い方を最初に見せる・スタンプが子どもと保護者に見える（v15.55）", async () => {
+    // 子ども
+    let st = youthState({ reports: [{ id: 901, player_id: "p-1", date: dayStr(-1), created_at: iso(now), vas: 0, fatigue: 2, mental: 4, practice_places: ["club"], practice_content: "スタート練習" }],
+                          reactions: [{ id: 61, report_id: 901, player_id: "p-1", author_role: "coach", kind: "good" }] });
+    let p = await newPage(st, { seenGuide: false });
+    await playerLogin(p); await sleep(600);
+    ok(!!(await p.$('[data-testid="youth-guide-child"]')), "子どもは最初に使い方を見る");
+    await shot(p, "youth-guide-child");
+    await p.click('[data-testid="youth-guide-close"]'); await sleep(300);
+    ok(!(await p.$('[data-testid="youth-guide-child"]')) && (await p.evaluate(() => localStorage.getItem("resprint.youthGuideSeen.child"))) === "1", "「はじめる」で閉じて、次からは出ない");
+    await clickText(p, "きろく"); await sleep(400);
+    ok((await text(p)).includes("いいね") && !(await p.$('[data-testid="youth-notes"] button[aria-pressed]')), "子どもは指導者のスタンプを見られる（押せない）");
+    await clickText(p, "その他"); await sleep(300);
+    await p.click('[data-testid="youth-guide-open"]'); await sleep(300);
+    ok(!!(await p.$('[data-testid="youth-guide-child"]')), "その他からいつでも使い方を開ける");
+    ok(p.errs.length === 0, "例外なし " + p.errs.join("|"));
+    await p.close();
+    // 保護者
+    st = youthState({ greports: [{ id: 901, date: dayStr(0), practice_places: ["school"], practice_content: "ダッシュ", vas: 0, fatigue: 2, mental: 4, pain_sites: [], reactions: [{ kind: "cheer", author_role: "coach" }] }],
+                      gmsgs: [{ id: 650, sender: "guardian", guardian_name: "母", content: "よろしくお願いします", created_at: iso(now), reactions: [{ kind: "seen", author_role: "coach" }] }] });
+    p = await newPage(st, { seenGuide: false });
+    await p.goto(BASE + "#family=abcd2345ef", { waitUntil: "networkidle0" }); await sleep(800);
+    await p.type('[data-testid="guardian-name"]', "母");
+    await p.click('[data-testid="guardian-join-submit"]'); await sleep(1000);
+    if (await p.$('[data-testid="guardian-home"]')) {
+      ok(!!(await p.$('[data-testid="youth-guide-guardian"]')), "保護者は最初に使い方を見る");
+      await shot(p, "youth-guide-guardian");
+      await p.click('[data-testid="youth-guide-close"]'); await sleep(300);
+      ok((await p.$eval('[data-testid="guardian-notes"]', (e) => e.innerText)).includes("がんばろう"), "保護者は練習ノートのスタンプを見られる");
+      await clickText(p, "やり取り"); await sleep(300);
+      ok(!!(await p.$('[data-testid="guardian-message-stamps"]')) && (await text(p)).includes("確認しました"), "保護者は自分のメッセージに付いたスタンプを見られる");
+      await shot(p, "youth-guardian-stamps");
+    } else {
+      ok(false, "保護者の画面を開けなかった");
+    }
+    await p.close();
+    // 指導者
+    st = youthState();
+    p = await newPage(st, { seenGuide: false });
+    await coachLogin(p); await sleep(600);
+    ok(!!(await p.$('[data-testid="youth-guide-staff"]')), "育成チームの指導者は最初に使い方を見る");
+    await shot(p, "youth-guide-staff");
     await p.close();
   });
 

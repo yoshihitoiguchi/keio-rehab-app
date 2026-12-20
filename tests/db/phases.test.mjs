@@ -1317,6 +1317,26 @@ ok(!(await as(PG_A, "select public.guardian_consult_request('y-a','doctor','ひ�
 ok(!(await as(PG_A, "select public.guardian_consult_request('y-a','physical_trainer','走り方')")).error, "[v56] フィジカルトレーナーにも申し込める");
 ok(!!(await as(PG_A, "select public.guardian_consult_request('y-a','coach','x')")).error, "[v56] ほかの相談先は受け付けない");
 ok(!!(await as(PG_B, "select public.guardian_consult_request('y-a','doctor','x')")).error, "[v56] ほかの家の子には申し込めない");
+// ===== v57：保護者のメッセージ・練習ノートへのスタンプ =====
+ok(!(await run("supabase_migration_v57_guardian_message_reactions.sql")), "[v57] 適用 1 回目");
+ok(!(await run("supabase_migration_v57_guardian_message_reactions.sql")), "[v57] 適用 2 回目（冪等）");
+{
+  const gm = (await db.query("select id from guardian_messages where player_id = 'y-a' and sender = 'guardian' order by id limit 1")).rows[0].id;
+  const sm = (await db.query("select id from guardian_messages where player_id = 'y-a' and sender = 'staff' order by id limit 1")).rows[0]?.id;
+  ok(!(await as(Y_COACH, `insert into guardian_message_reactions (message_id, player_id, author_role, kind) values (${gm}, 'y-a', 'coach', 'seen')`)).error, "[v57] 指導者が保護者のメッセージにスタンプを付けられる");
+  ok(!!(await as(Y_COACH, `insert into guardian_message_reactions (message_id, player_id, author_role, kind) values (${gm}, 'y-a', 'coach', 'seen')`)).error, "[v57] 同じ立場・同じスタンプは1つだけ");
+  if (sm) ok(!!(await as(Y_COACH, `insert into guardian_message_reactions (message_id, player_id, author_role, kind) values (${sm}, 'y-a', 'coach', 'good')`)).error, "[v57] 指導者のメッセージには付けられない");
+  ok(!!(await as(U1, `insert into guardian_message_reactions (message_id, player_id, author_role, kind) values (${gm}, 'y-a', 'coach', 'good')`)).error, "[v57] ほかの組織の人は付けられない");
+  ok(!!(await as(PG_A, `insert into guardian_message_reactions (message_id, player_id, author_role, kind) values (${gm}, 'y-a', 'coach', 'good')`)).error, "[v57] 保護者は直接付けられない");
+  const list = one(await as(PG_A, "select public.guardian_messages_list('y-a')"));
+  ok(list?.find((m) => m.id === gm)?.reactions?.[0]?.kind === "seen", "[v57] 保護者の一覧にスタンプが出る");
+  const rep = (await db.query("select id from reports where player_id = 'y-a' order by id limit 1")).rows[0]?.id;
+  if (rep) {
+    ok(!(await as(Y_COACH, `insert into report_reactions (report_id, player_id, author_role, kind) values (${rep}, 'y-a', 'coach', 'good')`)).error, "[v57] 指導者が練習ノートにスタンプを付けられる");
+    const gr = one(await as(PG_A, "select public.guardian_reports('y-a', 120)"));
+    ok(gr?.find((r) => r.id === rep)?.reactions?.some((x) => x.kind === "good"), "[v57] 保護者の練習ノートにスタンプが出る");
+  }
+}
 // 動画の一覧（栄養）
 await db.exec("insert into app_settings (org_id, key, value) values ('youth54','nutrition_videos','[{\"title\":\"朝ごはん\",\"url\":\"https://www.youtube.com/watch?v=x\"}]')");
 ok(/朝ごはん/.test(one(await as(PG_A, "select public.guardian_nutrition_videos('y-a')")) || ""), "[v54] 保護者は栄養の動画の一覧を読める");

@@ -373,7 +373,7 @@ function errText(err) {
 
 // 画面右上に表示するビルド識別子。
 // デプロイが反映されているかを一目で確認するためのもの。
-const APP_BUILD = "v15.54";
+const APP_BUILD = "v15.55";
 // 種目の動画の「共通の動画」を書き換えられる組織（v51。ほかの組織の指導者が登録した動画は、その組織にだけ出る）
 const VIDEO_MASTER_ORG = "keiotf";
 
@@ -3807,6 +3807,8 @@ function CoachDashboard({
 }) {
   const [installSkip, setInstallSkip] = useState(() => installSkipped());
   const isYouth = useIsYouth();
+  const [youthGuideSeen, markYouthGuideSeen] = useYouthGuideSeen("staff");
+  const [youthGuideOpen, setYouthGuideOpen] = useState(false);
   // 画面下のタブ（選手画面と同じ形）。読み込み直しても同じタブに戻る
   const COACH_TAB_KEY = "resprint.coachTab";
   const [subTab, setSubTabState] = useState(() => {
@@ -3863,6 +3865,16 @@ function CoachDashboard({
         <BottomTabs tabs={tabs} active={subTab} onChange={setSubTab} />
       </nav>
 
+      {isYouth && (!youthGuideSeen || youthGuideOpen) && (
+        <YouthGuide
+          role="staff"
+          first={!youthGuideSeen}
+          onClose={() => {
+            markYouthGuideSeen();
+            setYouthGuideOpen(false);
+          }}
+        />
+      )}
       {/* スマホのブラウザで開いているとき：指導者も、まずホーム画面への追加（最優先）。通知の案内はそのあと */}
       {needsInstall() && !installSkip ? (
         <InstallGate orgId={orgId} player={null} onSkip={() => setInstallSkip(true)} />
@@ -3899,6 +3911,7 @@ function CoachDashboard({
           <NotifyToggle orgId={orgId} role="coach" />
           <MeetingUrlSetting orgId={orgId} />
           <ConditionSettingsCard orgId={orgId} />
+          {isYouth && <YouthGuideButton onClick={() => setYouthGuideOpen(true)} />}
           {isYouth && <NutritionVideosSetting orgId={orgId} />}
           <ExportCard players={coachPlayers} protocols={masterProtocols} loading={coachLoading} />
           <CoachSettings orgId={orgId} />
@@ -13789,7 +13802,7 @@ function YouthNoteForm({ orgId, player, onSaved, guardianCount }) {
 }
 
 // 練習ノートの1件（子ども・指導者・保護者で共通。読むだけ）
-function YouthNoteRow({ report, attachmentUrl, attachmentKind }) {
+function YouthNoteRow({ report, attachmentUrl, attachmentKind, stamps }) {
   const mood = moodOf(report.mental);
   const sites = Array.isArray(report.painSites) ? report.painSites : Object.keys(report.painSites || {});
   return (
@@ -13805,8 +13818,56 @@ function YouthNoteRow({ report, attachmentUrl, attachmentKind }) {
         {mood && <span>気分 {mood.face}</span>}
       </p>
       {attachmentUrl && <AttachmentPreview url={attachmentUrl} kind={attachmentKind || "video"} />}
+      {stamps && (
+        <ReportReactions
+          reactions={stamps.of(report.id)}
+          staff={stamps.staff}
+          role={stamps.role}
+          busy={stamps.busy}
+          onToggle={(kind) => stamps.toggle(report, kind)}
+        />
+      )}
     </li>
   );
+}
+
+// 練習ノートへのスタンプ（report_reactions。v39 と同じ表）。指導者は押せる、子どもは見るだけ
+function useYouthNoteStamps(playerId, staff) {
+  const role = useStaffRole();
+  const [rows, setRows] = useState([]);
+  const [ready, setReady] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const load = () =>
+    sbSelect("report_reactions", `?player_id=eq.${encodeURIComponent(playerId)}&select=*&order=created_at.asc`)
+      .then((r) => {
+        setRows(r || []);
+        setReady(true);
+      })
+      .catch(() => setReady(false));
+  useEffect(() => {
+    setRows([]);
+    if (playerId) load();
+  }, [playerId]);
+  const toggle = async (report, kind) => {
+    if (!staff || !role) return;
+    const mine = rows.find((x) => String(x.report_id) === String(report.id) && x.kind === kind && x.author_role === role);
+    setBusy(true);
+    try {
+      if (mine) {
+        await sbDelete("report_reactions", mine.id);
+        setRows((prev) => prev.filter((x) => x.id !== mine.id));
+      } else {
+        const [row] = await sbInsert("report_reactions", { report_id: report.id, player_id: playerId, author_role: role, kind });
+        setRows((prev) => [...prev, row]);
+      }
+    } catch {
+      await load();
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (!ready) return null;
+  return { staff, role, busy, toggle, of: (id) => rows.filter((x) => String(x.report_id) === String(id)) };
 }
 
 // 添付の URL（media_attachments）をまとめて読む（指導者・子ども。保護者は guardian_reports が返す）
@@ -13829,14 +13890,14 @@ function useAttachmentMap(ids) {
   return map;
 }
 
-function YouthNotesList({ reports, emptyText = "まだ記録がありません", limit = 30 }) {
+function YouthNotesList({ reports, emptyText = "まだ記録がありません", limit = 30, stamps = null }) {
   const list = (reports || []).slice().sort((a, b) => String(b.date).localeCompare(String(a.date)) || (b.id || 0) - (a.id || 0)).slice(0, limit);
   const atts = useAttachmentMap(list.map((r) => r.attachmentId));
   if (!list.length) return <p className="text-sm text-slate-400 text-center py-6">{emptyText}</p>;
   return (
     <ul className="divide-y divide-slate-100" data-testid="youth-notes">
       {list.map((r) => (
-        <YouthNoteRow key={r.id || r.date} report={r} attachmentUrl={atts[r.attachmentId]?.public_url} attachmentKind={atts[r.attachmentId]?.kind} />
+        <YouthNoteRow key={r.id || r.date} report={r} attachmentUrl={atts[r.attachmentId]?.public_url} attachmentKind={atts[r.attachmentId]?.kind} stamps={stamps} />
       ))}
     </ul>
   );
@@ -13892,11 +13953,109 @@ function useOrgNutritionVideos(orgId) {
   return { videos, setVideos, reload: load };
 }
 
+// ---------- 使い方（育成チーム。子ども・保護者・指導者が最初に1回見る。「その他」からいつでも開ける） ----------
+const YOUTH_GUIDES = {
+  child: {
+    title: "練習ノートの使い方",
+    steps: [
+      { icon: Pencil, head: "練習ノートを書こう", text: "練習のあとに、場所 → 痛いところ → 体の疲れ → 気分 をえらんで「送る」。" },
+      { icon: CalendarDays, head: "休みの日も1回", text: "練習がない日は、場所で「休み」をえらぼう。その日のうちなら何回でも直せる。" },
+      { icon: History, head: "きろく", text: "これまでの練習ノートが見られる。指導者からのスタンプもここに出る。" },
+      { icon: Youtube, head: "栄養", text: "食事の動画を見よう。" },
+      { icon: Bell, head: "その他", text: "通知をオンにすると、お知らせが届く。" },
+    ],
+    notice: YOUTH_NOTICE_CHILD,
+  },
+  guardian: {
+    title: "保護者の方へ：使い方",
+    steps: [
+      { icon: BookOpen, head: "練習ノート", text: "お子さんの練習ノート・動画と、指導者のスタンプを見られます。" },
+      { icon: MessageCircle, head: "やり取り", text: "指導者とメッセージをやり取りできます。お子さんの画面には出ません。" },
+      { icon: Youtube, head: "栄養", text: "チームの栄養の動画を見られます。" },
+      { icon: Stethoscope, head: "相談", text: "医師・フィジカルトレーナーへの個別相談を申し込めます。" },
+      { icon: MoreHorizontal, head: "その他", text: "きょうだいの追加、ログアウト、この使い方。" },
+    ],
+    notice: YOUTH_NOTICE_GUARDIAN,
+  },
+  staff: {
+    title: "指導者の使い方（育成チーム）",
+    steps: [
+      { icon: Users, head: "選手タブ", text: "今日の練習ノートの一覧。痛みが続いている子の行は色が変わります。" },
+      { icon: Pencil, head: "練習ノートにスタンプ", text: "子どもを選ぶと練習ノート。確認しました・いいね・がんばろう を押せます。" },
+      { icon: UserRound, head: "保護者タブ", text: "招待コードを出して保護者に送ります。保護者とのやり取り（スタンプ・未対応／解決済み）と個別相談の申し込みもここ。" },
+      { icon: Megaphone, head: "一斉の声かけ", text: "選手タブの下から、すべての家庭に同じ文を送れます。" },
+      { icon: MoreHorizontal, head: "その他", text: "栄養の動画の登録、通知、この使い方。" },
+    ],
+    notice: null,
+  },
+};
+const youthGuideKey = (role) => `resprint.youthGuideSeen.${role}`;
+function useYouthGuideSeen(role) {
+  const [seen, setSeen] = useState(() => {
+    try {
+      return window.localStorage.getItem(youthGuideKey(role)) === "1";
+    } catch {
+      return true;
+    }
+  });
+  const markSeen = () => {
+    try {
+      window.localStorage.setItem(youthGuideKey(role), "1");
+    } catch {
+      // 覚えられなくても動く（次に開いたときにもう一度出る）
+    }
+    setSeen(true);
+  };
+  return [seen, markSeen];
+}
+function YouthGuide({ role, onClose, first = false }) {
+  const g = YOUTH_GUIDES[role];
+  return (
+    <div className="fixed inset-0 z-[70] bg-slate-50 overflow-y-auto safe-top" data-testid={`youth-guide-${role}`}>
+      <div className="max-w-md mx-auto px-5 py-8 space-y-4">
+        <p className="text-lg font-black text-slate-800">{g.title}</p>
+        <ol className="space-y-3">
+          {g.steps.map((st, i) => {
+            const Icon = st.icon;
+            return (
+              <li key={i} className="bg-white rounded-2xl border border-slate-200 p-4 flex gap-3">
+                <span className="shrink-0 w-9 h-9 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center">
+                  <Icon size={18} />
+                </span>
+                <div>
+                  <p className="text-sm font-bold text-slate-800">
+                    {i + 1}. {st.head}
+                  </p>
+                  <p className="text-sm text-slate-600 mt-0.5">{st.text}</p>
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+        {g.notice && <p className="text-xs text-slate-500 bg-white rounded-xl border border-slate-200 p-3">{g.notice}</p>}
+        <button onClick={onClose} className="w-full min-h-[52px] rounded-xl bg-blue-600 text-white text-base font-bold" data-testid="youth-guide-close">
+          {first ? "はじめる" : "閉じる"}
+        </button>
+      </div>
+    </div>
+  );
+}
+function YouthGuideButton({ onClick }) {
+  return (
+    <button onClick={onClick} className="w-full min-h-[48px] rounded-xl border border-slate-300 bg-white text-sm font-bold text-slate-600 flex items-center justify-center gap-1.5" data-testid="youth-guide-open">
+      <HelpCircle size={16} /> 使い方
+    </button>
+  );
+}
+
 // 子どもの画面（育成チーム）。PHASE・GATE・プロトコルは出さない
 function YouthPlayerHome({ orgId, player, setMyPlayer, onLogout }) {
   const [tab, setTab] = useState("note");
   const { videos } = useOrgNutritionVideos(orgId);
   const [guardianCount, setGuardianCount] = useState(0);
+  const childStamps = useYouthNoteStamps(player.id, false);
+  const [guideSeen, markGuideSeen] = useYouthGuideSeen("child");
+  const [guideOpen, setGuideOpen] = useState(false);
   useEffect(() => {
     sbSelect("guardian_links", `?player_id=eq.${encodeURIComponent(player.id)}&select=id`)
       .then((rows) => setGuardianCount((rows || []).length))
@@ -13926,12 +14085,22 @@ function YouthPlayerHome({ orgId, player, setMyPlayer, onLogout }) {
       <nav className="fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 safe-nav lg:inset-x-auto lg:left-0 lg:top-0 lg:w-52 lg:z-10 lg:bg-white lg:border-t-0 lg:border-r lg:pt-[88px]">
         <BottomTabs tabs={tabs} active={tab} onChange={(t) => { setTab(t); window.scrollTo(0, 0); }} />
       </nav>
+      {(!guideSeen || guideOpen) && (
+        <YouthGuide
+          role="child"
+          first={!guideSeen}
+          onClose={() => {
+            markGuideSeen();
+            setGuideOpen(false);
+          }}
+        />
+      )}
       <p className="text-sm font-bold text-slate-600 mb-3">{player.name} さん</p>
       {tab === "note" && <YouthNoteForm key={player.id} orgId={orgId} player={player} onSaved={onSaved} guardianCount={guardianCount} />}
       {tab === "history" && (
         <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
           <p className="px-4 pt-4 pb-2 text-sm font-bold text-slate-700">これまでの練習ノート</p>
-          <YouthNotesList reports={player.reports} />
+          <YouthNotesList reports={player.reports} stamps={childStamps} />
         </div>
       )}
       {tab === "food" && (
@@ -13943,6 +14112,7 @@ function YouthPlayerHome({ orgId, player, setMyPlayer, onLogout }) {
       {tab === "more" && (
         <div className="space-y-4">
           <NotifyToggle orgId={orgId} role="player" playerId={player.id} />
+          <YouthGuideButton onClick={() => setGuideOpen(true)} />
           <button onClick={onLogout} className="w-full min-h-[48px] rounded-xl border border-slate-300 bg-white text-sm font-bold text-slate-600 flex items-center justify-center gap-1.5">
             <LogOut size={16} /> ログアウト
           </button>
@@ -14076,10 +14246,11 @@ function GuardianBroadcastBox({ players }) {
 
 // 指導者：子どもの練習ノート（選手詳細の「練習ノート」タブ）
 function YouthNotesPanel({ player }) {
+  const stamps = useYouthNoteStamps(player.id, true);
   return (
     <div className="bg-white rounded-xl border border-slate-200 overflow-hidden" data-testid="youth-notes-panel">
       <p className="px-4 pt-4 pb-2 text-sm font-bold text-slate-700">練習ノート</p>
-      <YouthNotesList reports={player.reports} limit={60} />
+      <YouthNotesList reports={player.reports} limit={60} stamps={stamps} />
     </div>
   );
 }
@@ -14090,6 +14261,8 @@ function YouthFamilyPanel({ orgId, player, setCoachPlayers }) {
   const [links, setLinks] = useState([]);
   const [invite, setInvite] = useState(null);
   const [messages, setMessages] = useState([]);
+  const [stampRows, setStampRows] = useState(null); // null＝表がない DB（スタンプを出さない）
+  const [stampBusy, setStampBusy] = useState(false);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
@@ -14099,6 +14272,9 @@ function YouthFamilyPanel({ orgId, player, setCoachPlayers }) {
         sbSelect("guardian_links", `?player_id=eq.${encodeURIComponent(player.id)}&select=id,display_name,created_at&order=created_at.asc`),
         sbSelect("guardian_messages", `?player_id=eq.${encodeURIComponent(player.id)}&select=*&order=created_at.asc`),
       ]);
+      sbSelect("guardian_message_reactions", `?player_id=eq.${encodeURIComponent(player.id)}&select=*&order=created_at.asc`)
+        .then((r) => setStampRows(r || []))
+        .catch(() => setStampRows(null));
       setLinks(l || []);
       setMessages(m || []);
     } catch (err) {
@@ -14142,6 +14318,24 @@ function YouthFamilyPanel({ orgId, player, setCoachPlayers }) {
       setError(errText(err));
     } finally {
       setBusy(false);
+    }
+  };
+  const toggleStamp = async (msg, kind) => {
+    if (!staffRole || !stampRows) return;
+    const mine = stampRows.find((x) => String(x.message_id) === String(msg.id) && x.kind === kind && x.author_role === staffRole);
+    setStampBusy(true);
+    try {
+      if (mine) {
+        await sbDelete("guardian_message_reactions", mine.id);
+        setStampRows((prev) => prev.filter((x) => x.id !== mine.id));
+      } else {
+        const [row] = await sbInsert("guardian_message_reactions", { message_id: msg.id, player_id: player.id, author_role: staffRole, kind });
+        setStampRows((prev) => [...prev, row]);
+      }
+    } catch (err) {
+      setError(errText(err));
+    } finally {
+      setStampBusy(false);
     }
   };
   const setStatus = async (status) => {
@@ -14221,6 +14415,17 @@ function YouthFamilyPanel({ orgId, player, setCoachPlayers }) {
                   {m.sender === "staff" ? CHAT_STAFF_ROLE_LABELS[m.staff_role] || "指導者" : m.guardian_name || "保護者"}{" "}
                   {new Date(m.created_at).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}
                 </p>
+                {m.sender === "guardian" && stampRows && (
+                  <div data-testid="guardian-message-stamp-buttons">
+                    <ReportReactions
+                      reactions={stampRows.filter((x) => String(x.message_id) === String(m.id))}
+                      staff
+                      role={staffRole}
+                      busy={stampBusy}
+                      onToggle={(kind) => toggleStamp(m, kind)}
+                    />
+                  </div>
+                )}
               </div>
             </li>
           ))}
@@ -14515,6 +14720,8 @@ function GuardianJoin({ initialCode, onJoined, onCancel }) {
 
 function GuardianHome({ onAddChild, onExit }) {
   const [children, setChildren] = useState(null);
+  const [guideSeen, markGuideSeen] = useYouthGuideSeen("guardian");
+  const [guideOpen, setGuideOpen] = useState(false);
   const [childId, setChildId] = useState(null);
   const [tab, setTab] = useState("notes");
   const [reports, setReports] = useState([]);
@@ -14586,6 +14793,7 @@ function GuardianHome({ onAddChild, onExit }) {
     mental: r.mental,
     painSites: r.pain_sites || [],
     attachment: r.attachment,
+    reactions: Array.isArray(r.reactions) ? r.reactions : [],
   }));
   const tabs = [
     { key: "notes", label: "練習ノート", icon: BookOpen },
@@ -14596,6 +14804,16 @@ function GuardianHome({ onAddChild, onExit }) {
   ];
   return (
     <div className="max-w-2xl mx-auto px-4 pt-4 pb-28 space-y-4" data-testid="guardian-home">
+      {(!guideSeen || guideOpen) && (
+        <YouthGuide
+          role="guardian"
+          first={!guideSeen}
+          onClose={() => {
+            markGuideSeen();
+            setGuideOpen(false);
+          }}
+        />
+      )}
       <nav className="fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 safe-nav">
         <BottomTabs tabs={tabs} active={tab} onChange={(t) => { setTab(t); window.scrollTo(0, 0); }} />
       </nav>
@@ -14617,7 +14835,13 @@ function GuardianHome({ onAddChild, onExit }) {
           {notes.length ? (
             <ul className="divide-y divide-slate-100" data-testid="guardian-notes">
               {notes.map((r) => (
-                <YouthNoteRow key={r.id} report={r} attachmentUrl={r.attachment?.public_url} attachmentKind={r.attachment?.kind} />
+                <YouthNoteRow
+                  key={r.id}
+                  report={r}
+                  attachmentUrl={r.attachment?.public_url}
+                  attachmentKind={r.attachment?.kind}
+                  stamps={{ staff: false, of: () => r.reactions || [] }}
+                />
               ))}
             </ul>
           ) : (
@@ -14637,6 +14861,11 @@ function GuardianHome({ onAddChild, onExit }) {
                     {m.sender === "guardian" ? m.guardian_name || "保護者" : CHAT_STAFF_ROLE_LABELS[m.staff_role] || "指導者"}{" "}
                     {new Date(m.created_at).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}
                   </p>
+                  {Array.isArray(m.reactions) && m.reactions.length > 0 && (
+                    <div className="bg-white rounded-xl px-1.5 pb-1.5 -mx-1 mt-1" data-testid="guardian-message-stamps">
+                      <ReportReactions reactions={m.reactions} staff={false} />
+                    </div>
+                  )}
                 </div>
               </li>
             ))}
@@ -14666,6 +14895,7 @@ function GuardianHome({ onAddChild, onExit }) {
       )}
       {tab === "more" && (
         <div className="space-y-3">
+          <YouthGuideButton onClick={() => setGuideOpen(true)} />
           <button onClick={onAddChild} className="w-full min-h-[48px] rounded-xl border border-slate-300 bg-white text-sm font-bold text-slate-600">
             きょうだいを追加する（招待コード）
           </button>
