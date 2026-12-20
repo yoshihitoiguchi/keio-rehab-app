@@ -1713,11 +1713,14 @@ try {
     const t0 = Date.now();
     await p.click('[data-testid="youth-place-school"]'); await p.click('[data-testid="youth-place-club"]');
     await p.type('[data-testid="youth-content"]', "ダッシュ 30m×5");
-    await p.evaluate(() => document.querySelector('[data-testid="youth-pain"]').children[6].click()); await sleep(150);
-    ok(!!(await p.$('[data-testid="youth-site-y_thigh_back"]')), "痛みが1以上のときだけ「痛いところ」が出る");
+    ok(!(await p.$('[data-testid="youth-site-y_thigh_back"]')) && !(await p.$('[data-testid="youth-video"]')), "はじめは 痛いところ・動画 の欄は畳んである");
+    await p.click('[data-testid="youth-pain-yes"]'); await sleep(150);
+    ok(!!(await p.$('[data-testid="youth-site-y_thigh_back"]')), "「ある」を押したときだけ「痛いところ」が出る");
     await p.click('[data-testid="youth-site-y_thigh_back"]');
-    await p.evaluate(() => document.querySelector('[data-testid="youth-fatigue"]').children[4].click());
+    await p.click('[data-testid="youth-pain-5"]');
+    await p.click('[data-testid="youth-fatigue-8"]');
     await p.evaluate(() => document.querySelector('[data-testid="youth-mood"]').children[4].click());
+    await p.click('[data-testid="youth-video-open"]'); await sleep(150);
     ok((await text(p)).includes("自分だけが映るように撮ろう。学校で撮るときは、学校の決まりを守ろう。"), "動画を付ける所に注記が出ている");
     const input = await p.$('[data-testid="youth-video"] input[type="file"]');
     await input.uploadFile(new URL("../../public/icon-192.png", import.meta.url).pathname).catch(() => {});
@@ -1731,12 +1734,33 @@ try {
     ok(t.includes("指導者に届きました") && t.includes("おうちの人も見られます"), "送ると「指導者に届きました」「おうちの人も見られます」");
     ok(BANNED_CHILD.every((w) => !t.includes(w)), "送ったあとも判定の言葉は出ない");
     const post = st.posts.find((x) => x.p === "/rest/v1/reports");
-    ok(post && JSON.stringify(post.b.practice_places) === '["school","club"]' && post.b.vas === 6 && post.b.fatigue === 4 && post.b.mental === 5 && post.b.practice_content === "ダッシュ 30m×5",
+    ok(post && JSON.stringify(post.b.practice_places) === '["school","club"]' && post.b.vas === 5 && post.b.fatigue === 8 && post.b.mental === 5 && post.b.practice_content === "ダッシュ 30m×5",
       "日報に 場所・内容・痛み・疲れ・気分 が入る " + JSON.stringify(post?.b));
-    ok(st.painSites?.[0]?.site === "y_thigh_back" && st.painSites[0].intensity === 6, "痛いところ（もも（裏））が記録される");
+    ok(st.painSites?.[0]?.site === "y_thigh_back" && st.painSites[0].intensity === 5, "痛いところ（もも（裏））が記録される");
     ok(secs < 60, `操作は1分以内に終わる（${secs.toFixed(1)} 秒）`);
     await shot(p, "youth-child-sent");
     ok(await noOverflow(p) && p.errs.length === 0, "横にはみ出さない・例外なし " + p.errs.join("|"));
+    await p.close();
+  });
+
+  await step("育成：休みの日・痛みなしは4タップで送れる（v15.50）", async () => {
+    const st = youthState({ consents: [{ id: 1, method: "app", version: 1, guardian_name: "母", created_at: iso(now) }] });
+    const p = await newPage(st);
+    await playerLogin(p); await sleep(600);
+    await sleep(400);
+    await p.click('[data-testid="youth-place-rest"]');
+    await p.click('[data-testid="youth-pain-no"]');
+    await p.click('[data-testid="youth-fatigue-2"]');
+    await p.evaluate(() => document.querySelector('[data-testid="youth-mood"]').children[3].click());
+    await shot(p, "youth-child-simple");
+    await p.$eval('[data-testid="youth-submit"]', (b) => b.scrollIntoView({ block: "center" }));
+    await p.click('[data-testid="youth-submit"]'); await sleep(800);
+    const post = st.posts.find((x) => x.p === "/rest/v1/reports");
+    ok(post && JSON.stringify(post.b.practice_places) === "[]" && post.b.vas === 0 && post.b.fatigue === 2 && post.b.mental === 4 && post.b.practice_content === null,
+      "休み・痛みなし・元気・気分 だけで送れる " + JSON.stringify(post?.b) + p.errs.join("|"));
+    ok(!(st.painSites || []).length, "痛いところは記録しない");
+    const t = await text(p);
+    ok(t.includes("指導者に届きました"), "送れた");
     await p.close();
   });
 
@@ -1760,7 +1784,7 @@ try {
     const rowC = await p.$eval('[data-testid="youth-row-p-3"]', (e) => e.innerText);
     ok(rowC.includes("記録なし"), "C は「記録なし」と分かる");
     const rowA = await p.$eval('[data-testid="youth-row-p-1"]', (e) => e.innerText);
-    ok(rowA.includes("学校・クラブ") && rowA.includes("痛み 6"), "A の行に 場所・内容・痛み が出る " + rowA.replace(/\n/g, " "));
+    ok(rowA.includes("学校・クラブ") && rowA.includes("痛み けっこう"), "A の行に 場所・内容・痛み が出る " + rowA.replace(/\n/g, " "));
     ok(!(await text(p)).includes("判定"), "一覧に判定の言葉は出ない");
     await shot(p, "youth-coach-list");
     await p.click('[data-testid="youth-row-p-1"]'); await sleep(800);

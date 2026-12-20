@@ -373,7 +373,7 @@ function errText(err) {
 
 // 画面右上に表示するビルド識別子。
 // デプロイが反映されているかを一目で確認するためのもの。
-const APP_BUILD = "v15.49";
+const APP_BUILD = "v15.50";
 // 種目の動画の「共通の動画」を書き換えられる組織（v51。ほかの組織の指導者が登録した動画は、その組織にだけ出る）
 const VIDEO_MASTER_ORG = "keiotf";
 
@@ -13379,8 +13379,37 @@ const CONSULT_TARGETS = [
 ];
 const CONSULT_LABELS = { nutritionist: "栄養士", physical_trainer: "フィジカルトレーナー", doctor: "医師", coach: "コーチ", trainer: "トレーナー", video_review: "動画評価" };
 
+// 痛さ・疲れは3つから選ぶ（保存は今までの 0〜10 の列。値は各段階の代表値）
+const YOUTH_PAIN_LEVELS = [
+  { value: 2, label: "すこし" },
+  { value: 5, label: "けっこう" },
+  { value: 8, label: "とても" },
+];
+const YOUTH_FATIGUE_LEVELS = [
+  { value: 2, label: "元気" },
+  { value: 5, label: "ふつう" },
+  { value: 8, label: "つかれた" },
+];
+// 0〜10 の値を3段階に（v15.49 の 0〜10 の記録も同じ見方で出す）
+const youthLevelOf = (levels, v) => {
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(v);
+  if (!Number.isFinite(n)) return null;
+  return n <= 3 ? levels[0] : n <= 6 ? levels[1] : levels[2];
+};
+const youthPainText = (v) => (Number(v) > 0 ? `痛み ${youthLevelOf(YOUTH_PAIN_LEVELS, v).label}` : v === null || v === undefined ? "痛み -" : "痛みなし");
+// 目立たせる条件（0〜10 の値）を、子どもが選んだ段階のことばで出す
+const youthPainRuleText = (min, days = false) => {
+  const lv = YOUTH_PAIN_LEVELS.find((l) => l.value >= Number(min));
+  if (!lv) return "痛み「とても」より上";
+  if (lv === YOUTH_PAIN_LEVELS[0]) return days ? "痛みがある日" : "痛みがある";
+  return `痛み「${lv.label}」以上`;
+};
+const youthFatigueText = (v) => youthLevelOf(YOUTH_FATIGUE_LEVELS, v)?.label || "-";
 const placesText = (places) =>
-  (places || []).map((k) => YOUTH_PLACES.find((p) => p.key === k)?.label || k).join("・");
+  places && !places.length
+    ? "休み"
+    : (places || []).map((k) => YOUTH_PLACES.find((p) => p.key === k)?.label || k).join("・");
 const painSitesText = (sites) => (sites || []).map((k) => YOUTH_PAIN_LABELS[k] || k).join("・");
 const moodOf = (v) => YOUTH_MOODS.find((m) => m.value === Number(v)) || null;
 const shortDate = (d) => (d ? `${Number(String(d).slice(5, 7))}/${Number(String(d).slice(8, 10))}` : "");
@@ -13544,46 +13573,56 @@ function ScaleButtons({ value, onChange, testId, label }) {
 }
 
 // 子どもの練習ノート（1人1日1件。その日のうちは直せる）
+// できるだけ少ないタップで：場所 → 痛いところ（ない／ある）→ 疲れ → 気分。ひとこと・動画はなくてもいい
 function YouthNoteForm({ orgId, player, onSaved, guardianCount }) {
   const consent = useYouthConsent(player.id);
   const today = todayStr();
   const existing = (player.reports || []).filter((r) => r.date === today).slice(-1)[0] || null;
-  const [places, setPlaces] = useState(existing?.practicePlaces || []);
+  const [places, setPlaces] = useState(existing ? existing.practicePlaces || [] : null);
   const [content, setContent] = useState(existing?.practiceContent || "");
-  const [pain, setPain] = useState(existing ? Number(existing.vas ?? 0) : null);
+  const [hasPain, setHasPain] = useState(existing ? Number(existing.vas ?? 0) > 0 : null);
+  const [pain, setPain] = useState(existing && Number(existing.vas) > 0 ? youthLevelOf(YOUTH_PAIN_LEVELS, existing.vas).value : null);
   const [sites, setSites] = useState(existing ? Object.keys(existing.painSites || {}) : []);
-  const [fatigue, setFatigue] = useState(existing ? existing.fatigue ?? null : null);
+  const [fatigue, setFatigue] = useState(existing ? youthLevelOf(YOUTH_FATIGUE_LEVELS, existing.fatigue)?.value ?? null : null);
   const [mood, setMood] = useState(existing ? existing.mental ?? null : null);
   const [video, setVideo] = useState(null);
   const [keepVideo, setKeepVideo] = useState(Boolean(existing?.attachmentId));
+  const [showVideo, setShowVideo] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [sent, setSent] = useState(false);
 
-  const togglePlace = (k) => setPlaces((p) => (p.includes(k) ? p.filter((x) => x !== k) : [...p, k]));
+  const rest = Array.isArray(places) && places.length === 0;
+  const togglePlace = (k) =>
+    setPlaces((p) => {
+      const cur = p || [];
+      return cur.includes(k) ? (cur.length === 1 ? null : cur.filter((x) => x !== k)) : [...cur, k];
+    });
   const toggleSite = (k) => setSites((p) => (p.includes(k) ? p.filter((x) => x !== k) : [...p, k]));
   const noConsent = !consent.loading && consent.rows.length === 0;
   const missing = [];
-  if (!places.length) missing.push("練習した場所");
-  if (pain === null) missing.push("痛み");
-  if (pain > 0 && !sites.length) missing.push("痛いところ");
+  if (places === null) missing.push("練習した場所");
+  if (hasPain === null) missing.push("痛いところ");
+  if (hasPain && !sites.length) missing.push("痛いところ");
+  if (hasPain && pain === null) missing.push("痛さ");
   if (fatigue === null) missing.push("疲れ");
   if (!mood) missing.push("今日の気分");
 
   const submit = async () => {
     setError(null);
     if (missing.length) {
-      setError(`${missing.join("・")}をえらんでね`);
+      setError(`${[...new Set(missing)].join("・")}をえらんでね`);
       return;
     }
     setBusy(true);
     try {
+      const vas = hasPain ? pain : 0;
       const row = {
         player_id: player.id,
         date: today,
         practice_places: places,
         practice_content: content.trim() || null,
-        vas: pain,
+        vas,
         fatigue,
         mental: mood,
         entered_by: "self",
@@ -13596,20 +13635,21 @@ function YouthNoteForm({ orgId, player, onSaved, guardianCount }) {
       } else {
         [saved] = await sbInsert("reports", row);
       }
-      const siteRows = pain > 0 ? sites : [];
+      const siteRows = hasPain ? sites : [];
       if (saved?.id && siteRows.length) {
         await sbInsert(
           "report_pain_sites",
-          siteRows.map((site) => ({ report_id: saved.id, player_id: player.id, site, intensity: pain }))
+          siteRows.map((site) => ({ report_id: saved.id, player_id: player.id, site, intensity: vas }))
         );
       }
       const normalized = normalizePlayer({
         id: player.id,
-        reports: [{ ...row, ...(saved || {}), report_pain_sites: siteRows.map((site) => ({ site, intensity: pain })) }],
+        reports: [{ ...row, ...(saved || {}), report_pain_sites: siteRows.map((site) => ({ site, intensity: vas })) }],
       }).reports[0];
       onSaved?.(normalized, existing?.id || null);
       setSent(true);
       setVideo(null);
+      setShowVideo(false);
       setKeepVideo(Boolean(normalized.attachmentId));
     } catch (err) {
       setError(errText(err));
@@ -13618,14 +13658,11 @@ function YouthNoteForm({ orgId, player, onSaved, guardianCount }) {
     }
   };
 
-  const section = "py-4 border-t border-slate-100 space-y-2";
+  const section = "py-3 border-t border-slate-100 space-y-2";
   const title = "text-sm font-bold text-slate-700";
   return (
     <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm" data-testid="youth-note-form">
-      <p className="text-base font-bold text-slate-800 mb-1">今日の練習ノート</p>
-      <p className="text-xs text-slate-600 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-3" data-testid="youth-child-notice">
-        {YOUTH_NOTICE_CHILD}
-      </p>
+      <p className="text-base font-bold text-slate-800 mb-2">今日の練習ノート</p>
       {noConsent && (
         <p className="text-sm font-bold text-amber-800 bg-amber-100 rounded-lg px-3 py-3 mb-3" data-testid="youth-no-consent">
           おうちの人の同意がまだです
@@ -13645,29 +13682,23 @@ function YouthNoteForm({ orgId, player, onSaved, guardianCount }) {
         <p className={title}>どこで練習した？</p>
         <div className="flex flex-wrap gap-2">
           {YOUTH_PLACES.map((p) => (
-            <ChoiceChip key={p.key} on={places.includes(p.key)} onClick={() => togglePlace(p.key)} testId={`youth-place-${p.key}`}>
+            <ChoiceChip key={p.key} on={(places || []).includes(p.key)} onClick={() => togglePlace(p.key)} testId={`youth-place-${p.key}`}>
               {p.label}
             </ChoiceChip>
           ))}
+          <ChoiceChip on={rest} onClick={() => setPlaces(rest ? null : [])} testId="youth-place-rest">
+            休み
+          </ChoiceChip>
         </div>
       </div>
       <div className={section}>
-        <p className={title}>練習の内容</p>
-        <textarea
-          value={content}
-          onChange={(e) => setContent(e.target.value.slice(0, 500))}
-          rows={2}
-          placeholder="学校：ダッシュ 30m×5、体幹／クラブ：スタート練習"
-          className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm"
-          data-testid="youth-content"
-        />
-      </div>
-      <div className={section}>
-        <p className={title}>痛み <span className="text-xs font-normal text-slate-500">0＝なし　10＝とても痛い</span></p>
-        <ScaleButtons value={pain} onChange={setPain} testId="youth-pain" label="痛み" />
-        {pain > 0 && (
-          <div className="pt-2 space-y-2">
-            <p className={title}>痛いところ</p>
+        <p className={title}>痛いところはある？</p>
+        <div className="grid grid-cols-2 gap-2" data-testid="youth-pain">
+          <ChoiceChip on={hasPain === false} onClick={() => setHasPain(false)} testId="youth-pain-no">ない</ChoiceChip>
+          <ChoiceChip on={hasPain === true} onClick={() => setHasPain(true)} testId="youth-pain-yes">ある</ChoiceChip>
+        </div>
+        {hasPain && (
+          <div className="pt-1 space-y-3">
             <div className="flex flex-wrap gap-2">
               {YOUTH_PAIN_SITES.map((s) => (
                 <ChoiceChip key={s.key} on={sites.includes(s.key)} onClick={() => toggleSite(s.key)} testId={`youth-site-${s.key}`}>
@@ -13675,12 +13706,28 @@ function YouthNoteForm({ orgId, player, onSaved, guardianCount }) {
                 </ChoiceChip>
               ))}
             </div>
+            <div className="space-y-1.5">
+              <p className={title}>どのくらい痛い？</p>
+              <div className="grid grid-cols-3 gap-2" data-testid="youth-pain-level">
+                {YOUTH_PAIN_LEVELS.map((l) => (
+                  <ChoiceChip key={l.value} on={pain === l.value} onClick={() => setPain(l.value)} testId={`youth-pain-${l.value}`}>
+                    {l.label}
+                  </ChoiceChip>
+                ))}
+              </div>
+            </div>
           </div>
         )}
       </div>
       <div className={section}>
-        <p className={title}>疲れ <span className="text-xs font-normal text-slate-500">0＝ぜんぜん　10＝とても</span></p>
-        <ScaleButtons value={fatigue} onChange={setFatigue} testId="youth-fatigue" label="疲れ" />
+        <p className={title}>体の疲れは？</p>
+        <div className="grid grid-cols-3 gap-2" data-testid="youth-fatigue">
+          {YOUTH_FATIGUE_LEVELS.map((l) => (
+            <ChoiceChip key={l.value} on={fatigue === l.value} onClick={() => setFatigue(l.value)} testId={`youth-fatigue-${l.value}`}>
+              {l.label}
+            </ChoiceChip>
+          ))}
+        </div>
       </div>
       <div className={section}>
         <p className={title}>今日の気分</p>
@@ -13700,24 +13747,44 @@ function YouthNoteForm({ orgId, player, onSaved, guardianCount }) {
         </div>
       </div>
       <div className={section}>
-        <p className={title}>動画</p>
+        <p className={title}>ひとこと <span className="text-xs font-normal text-slate-500">なくてもいい</span></p>
+        <textarea
+          value={content}
+          onChange={(e) => setContent(e.target.value.slice(0, 500))}
+          rows={1}
+          placeholder="ダッシュ、スタート練習"
+          className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm"
+          data-testid="youth-content"
+        />
         {keepVideo && !video ? (
           <div className="flex items-center gap-3 text-xs text-slate-600">
             <span className="flex items-center gap-1"><Video size={14} /> 動画をつけてあります</span>
-            <button type="button" onClick={() => setKeepVideo(false)} className="underline min-h-[36px]">
+            <button type="button" onClick={() => { setKeepVideo(false); setShowVideo(true); }} className="underline min-h-[36px]">
               はずす・とりなおす
             </button>
           </div>
-        ) : (
+        ) : showVideo || video ? (
           <YouthVideoPicker playerId={player.id} orgId={orgId} value={video} onChange={setVideo} />
+        ) : (
+          <button
+            type="button"
+            onClick={() => setShowVideo(true)}
+            className="text-xs text-slate-500 flex items-center gap-1 min-h-[36px]"
+            data-testid="youth-video-open"
+          >
+            <Video size={14} /> 動画をつける
+          </button>
         )}
       </div>
+      <p className="text-xs text-slate-600 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mt-1 mb-2" data-testid="youth-child-notice">
+        {YOUTH_NOTICE_CHILD}
+      </p>
       {error && <p className="text-sm text-red-600 mb-2" data-testid="youth-error">{error}</p>}
       <button
         type="button"
         onClick={submit}
         disabled={busy || noConsent || consent.loading}
-        className="sticky bottom-[72px] lg:bottom-4 w-full min-h-[52px] rounded-xl bg-blue-600 text-white text-base font-bold disabled:opacity-40 shadow-lg"
+        className="w-full min-h-[52px] rounded-xl bg-blue-600 text-white text-base font-bold disabled:opacity-40"
         data-testid="youth-submit"
       >
         {busy ? "送っています..." : "送る"}
@@ -13738,8 +13805,8 @@ function YouthNoteRow({ report, attachmentUrl, attachmentKind }) {
       </div>
       {report.practiceContent && <p className="text-sm text-slate-700 whitespace-pre-wrap break-words">{report.practiceContent}</p>}
       <p className="text-xs text-slate-600 flex flex-wrap gap-x-3 gap-y-0.5">
-        <span>痛み {report.vas ?? "-"}{sites.length ? `（${painSitesText(sites)}）` : ""}</span>
-        <span>疲れ {report.fatigue ?? "-"}</span>
+        <span>{youthPainText(report.vas)}{sites.length ? `（${painSitesText(sites)}）` : ""}</span>
+        <span>疲れ {youthFatigueText(report.fatigue)}</span>
         {mood && <span>気分 {mood.face}</span>}
       </p>
       {attachmentUrl && <AttachmentPreview url={attachmentUrl} kind={attachmentKind || "video"} />}
@@ -13937,7 +14004,7 @@ function YouthTeamList({ players, selectedId, onSelect }) {
                   <span className="bg-red-600 text-white text-[10px] font-bold px-2 py-0.5 rounded-full">保護者 未対応</span>
                 )}
                 {t?.attachmentId && <Video size={14} className="text-slate-500" aria-label="動画あり" />}
-                {t && <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">痛み {t.vas}</span>}
+                {t && <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">{youthPainText(t.vas)}</span>}
               </div>
             </button>
           </li>
@@ -13947,7 +14014,7 @@ function YouthTeamList({ players, selectedId, onSelect }) {
       <div className="px-4 py-3 border-t border-slate-100 space-y-1">
         <p className="text-[11px] text-slate-500">
           赤い行：
-          {[c.pain_min?.on && `痛み ${c.pain_min.value} 以上`, c.pain_days?.on && `痛み（${c.pain_days.min} 以上）が ${c.pain_days.days} 日続く`]
+          {[c.pain_min?.on && youthPainRuleText(c.pain_min.value), c.pain_days?.on && `${youthPainRuleText(c.pain_days.min, true)}が ${c.pain_days.days} 日続く`]
             .filter(Boolean)
             .join("／") || "目安なし"}
         </p>
