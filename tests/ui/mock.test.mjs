@@ -1831,7 +1831,10 @@ try {
     await clickText(p, "相談"); await sleep(300);
     await clickText(p, "個別相談を申し込む"); await sleep(300);
     t = await text(p);
-    ok(t.includes("栄養士") && t.includes("フィジカルトレーナー") && !t.includes("医師に相談"), "相談先は栄養士・フィジカルトレーナー（医師は公開前なので出さない）");
+    ok(t.includes("医師") && t.includes("フィジカルトレーナー") && !t.includes("栄養士") && !!(await p.$('[data-testid="consult-doctor-notice"]')), "相談先は医師・フィジカルトレーナー（栄養士は出さない）。医師への相談の注記が出る");
+    await p.type('[data-testid="consult-request"] textarea', "ひざが痛い");
+    await p.evaluate(() => [...document.querySelectorAll('[data-testid="consult-request"] button')].find((b) => b.textContent.trim() === "申し込む")?.click()); await sleep(500);
+    ok(st.gconsult?.p_kind === "doctor", "初めは医師が選ばれていて、医師への相談として申し込める");
     await clickText(p, "栄養"); await sleep(300);
     ok((await text(p)).includes("朝ごはん"), "栄養の動画の一覧が見られる");
     ok((await text(p)).includes("アプリは診断をしません"), "どのタブでも保護者の注記が出ている");

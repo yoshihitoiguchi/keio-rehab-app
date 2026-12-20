@@ -1310,6 +1310,13 @@ ok(!(await as(Y_COACH, "update players set guardian_support_status = 'resolved' 
 ok(!(await as(PG_A, "select public.guardian_consult_request('y-a','nutritionist','食事について','土曜の午前')")).error, "[v54] 保護者が栄養士に相談を申し込める");
 ok(!!(await as(PG_A, "select public.guardian_consult_request('y-a','doctor','x')")).error, "[v54] 医師への相談は保護者からは申し込めない（公開前）");
 ok(!(await as(Y_COACH, "insert into consultation_requests (player_id, org_id, kind, note, requested_by) values ('y-b','youth54','physical_trainer','走り方','staff')")).error, "[v54] 指導者もフィジカルトレーナーに申し込める");
+// ===== v56：育成の個別相談は医師とフィジカルトレーナー =====
+ok(!(await run("supabase_migration_v56_youth_doctor_consult.sql")), "[v56] 適用 1 回目");
+ok(!(await run("supabase_migration_v56_youth_doctor_consult.sql")), "[v56] 適用 2 回目（冪等）");
+ok(!(await as(PG_A, "select public.guardian_consult_request('y-a','doctor','ひざが痛い','土曜の午前')")).error, "[v56] 保護者が医師に相談を申し込める");
+ok(!(await as(PG_A, "select public.guardian_consult_request('y-a','physical_trainer','走り方')")).error, "[v56] フィジカルトレーナーにも申し込める");
+ok(!!(await as(PG_A, "select public.guardian_consult_request('y-a','coach','x')")).error, "[v56] ほかの相談先は受け付けない");
+ok(!!(await as(PG_B, "select public.guardian_consult_request('y-a','doctor','x')")).error, "[v56] ほかの家の子には申し込めない");
 // 動画の一覧（栄養）
 await db.exec("insert into app_settings (org_id, key, value) values ('youth54','nutrition_videos','[{\"title\":\"朝ごはん\",\"url\":\"https://www.youtube.com/watch?v=x\"}]')");
 ok(/朝ごはん/.test(one(await as(PG_A, "select public.guardian_nutrition_videos('y-a')")) || ""), "[v54] 保護者は栄養の動画の一覧を読める");
