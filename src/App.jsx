@@ -373,7 +373,7 @@ function errText(err) {
 
 // 画面右上に表示するビルド識別子。
 // デプロイが反映されているかを一目で確認するためのもの。
-const APP_BUILD = "v15.51";
+const APP_BUILD = "v15.52";
 // 種目の動画の「共通の動画」を書き換えられる組織（v51。ほかの組織の指導者が登録した動画は、その組織にだけ出る）
 const VIDEO_MASTER_ORG = "keiotf";
 
@@ -13329,7 +13329,7 @@ function CumulativeMenuPanel({ player, protocol, readOnly, onChanged }) {
 //   ・アプリは判定しない。痛みは一覧で行の色を変えて目立たせるだけ。注記は入力に関係なく常に出す。
 //   ・保護者は組織のメンバーにしない。招待コードでその子とだけ結びつき、読むのは guardian_* の関数だけ。
 //   ・未確定（作者に確認）：目立たせる条件・痛いところの選択肢・動画の上限・通知の方法・子どもが保護者のやり取りを見るか・
-//     同意の本文・相談の有料化と医師への相談の公開。下の YOUTH_* は仮の値。
+//     相談の有料化と医師への相談の公開。下の YOUTH_* は仮の値。
 // ==================================================================
 const TeamKindContext = React.createContext({ teamType: "general", guardianEnabled: false });
 function useTeamKind() {
@@ -13435,26 +13435,6 @@ function youthPainFlag(player, criteria, today = todayStr()) {
     if (n >= Number(c.pain_days.days)) hit = true;
   }
   return { today: t, hit };
-}
-
-// 同意の記録（子どもごと）
-function useYouthConsent(playerId) {
-  const [state, setState] = useState({ loading: true, rows: [] });
-  const load = async () => {
-    try {
-      const rows = await sbSelect(
-        "youth_consents",
-        `?player_id=eq.${encodeURIComponent(playerId)}&select=id,method,version,guardian_name,recorded_by_role,created_at&order=created_at.desc`
-      );
-      setState({ loading: false, rows: rows || [] });
-    } catch {
-      setState({ loading: false, rows: [], failed: true });
-    }
-  };
-  useEffect(() => {
-    if (playerId) load();
-  }, [playerId]);
-  return { ...state, reload: load };
 }
 
 // 動画の長さを確かめる（読めない端末では確かめずに通す）
@@ -14082,10 +14062,9 @@ function YouthNotesPanel({ player }) {
   );
 }
 
-// 指導者：同意・保護者・保護者とのやり取り・相談（選手詳細の「保護者」タブ）
+// 指導者：保護者・保護者とのやり取り・相談（選手詳細の「保護者」タブ）
 function YouthFamilyPanel({ orgId, player, setCoachPlayers }) {
   const staffRole = useStaffRole();
-  const consent = useYouthConsent(player.id);
   const [links, setLinks] = useState([]);
   const [invite, setInvite] = useState(null);
   const [messages, setMessages] = useState([]);
@@ -14152,22 +14131,10 @@ function YouthFamilyPanel({ orgId, player, setCoachPlayers }) {
     }
   };
   const inviteUrl = invite ? `${window.location.origin}/#family=${invite.code}` : "";
-  const latestConsent = consent.rows[0];
   const card = "bg-white rounded-xl border border-slate-200 p-5 space-y-3";
   return (
     <div className="space-y-4" data-testid="youth-family-panel">
       {error && <p className="text-xs text-red-500">{error}</p>}
-      {latestConsent && (
-        <div className={card}>
-          <p className="text-sm font-bold text-slate-700">保護者の同意</p>
-          <p className="text-sm text-green-700" data-testid="consent-status">
-            同意あり：{latestConsent.method === "paper" ? "紙" : `アプリ（${latestConsent.guardian_name || "保護者"}）`}・
-            {new Date(latestConsent.created_at).toLocaleDateString("ja-JP")}
-            {latestConsent.version ? `・第${latestConsent.version}版` : ""}
-          </p>
-        </div>
-      )}
-
       <div className={card}>
         <p className="text-sm font-bold text-slate-700">保護者</p>
         {links.length ? (
@@ -14427,13 +14394,11 @@ function GuardianNotice() {
   );
 }
 
-// 招待コードで登録（同意を読んで、その子と結びつく）
+// 招待コードで登録（その子と結びつく）
 function GuardianJoin({ initialCode, onJoined, onCancel }) {
   const [code, setCode] = useState(initialCode || "");
   const [checked, setChecked] = useState(null); // { player_name, org_name }
-  const [consent, setConsent] = useState(null);
   const [name, setName] = useState("");
-  const [agree, setAgree] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const check = async (c = code) => {
@@ -14452,7 +14417,6 @@ function GuardianJoin({ initialCode, onJoined, onCancel }) {
         return;
       }
       setChecked(res);
-      setConsent(await sbRpc("youth_consent_current"));
     } catch (err) {
       setError(errText(err));
     } finally {
@@ -14464,16 +14428,12 @@ function GuardianJoin({ initialCode, onJoined, onCancel }) {
   }, []);
   const join = async () => {
     setError(null);
-    if (!agree) {
-      setError("同意の内容を読んで、チェックを入れてください");
-      return;
-    }
     setBusy(true);
     try {
       const res = await sbRpc("guardian_redeem", {
         p_code: code.trim().toLowerCase(),
         p_name: name.trim() || null,
-        p_consent_version: consent?.version ?? null,
+        p_consent_version: null,
       });
       setGuardianSession(true);
       onJoined(res?.player_id);
@@ -14506,13 +14466,6 @@ function GuardianJoin({ initialCode, onJoined, onCancel }) {
             <p className="text-sm text-slate-700">
               {checked.org_name} の <span className="font-bold">{checked.player_name}</span> さんの保護者として登録します。
             </p>
-            <div className="border border-slate-200 rounded-lg p-3 max-h-64 overflow-y-auto text-sm text-slate-700 whitespace-pre-wrap" data-testid="guardian-consent-text">
-              {consent?.body || "同意の文面は準備中です。指導者から受け取った書面の内容をご確認ください。"}
-            </div>
-            <label className="flex items-start gap-2 text-sm text-slate-700">
-              <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} className="mt-1 w-5 h-5" data-testid="guardian-agree" />
-              内容を読み、子どもの記録（体の情報と動画を含む）をアプリで扱うことに同意します。
-            </label>
             <input
               value={name}
               onChange={(e) => setName(e.target.value.slice(0, 40))}
@@ -14521,7 +14474,7 @@ function GuardianJoin({ initialCode, onJoined, onCancel }) {
               data-testid="guardian-name"
             />
             <button onClick={join} disabled={busy} className="w-full min-h-[48px] rounded-xl bg-blue-600 text-white font-bold disabled:opacity-40" data-testid="guardian-join-submit">
-              {busy ? "登録しています..." : "同意して登録する"}
+              {busy ? "登録しています..." : "登録する"}
             </button>
           </>
         )}
