@@ -274,6 +274,8 @@ normalizePlayer / normalizeSlot
 - **チームの種類**：`organizations.team_type`（`general` 一般＝今までの画面／`youth` 育成）と `guardian_enabled`。既存の組織はすべて `general`。
   切り替えは管理者画面の組織一覧のボタン（`admin_set_org_kind`）。画面の出し分けはこの設定だけ（年齢・学年からは切り替えない）。`TeamKindContext`・`useIsYouth()`。
   **一般チームの画面・データ・動きは変えない**（育成のコードは `useIsYouth()` が true のときだけ動く）。
+- **練習ノートはシンプルに**（v15.50。作者の指示 2026-12-20「日々の日報はできるだけシンプルに」）：場所（学校・クラブ・そのほか・休み）→ 痛いところはある？（ない／ある。あるときだけ部位と痛さ すこし・けっこう・とても）→ 体の疲れ（元気・ふつう・つかれた）→ 気分の顔 → ひとこと・動画はなくてもいい（動画は「動画をつける」で開く）。最短4タップ。
+  痛さ・疲れの3段階は今までの 0〜10 の列に 2・5・8 で保存（`YOUTH_PAIN_LEVELS`・`YOUTH_FATIGUE_LEVELS`）。表示は `youthLevelOf`（0〜3／4〜6／7〜10）で言葉に戻す。休みは `practice_places` が空の配列。DB の変更なし。注記（`YOUTH_NOTICE_CHILD`）は入力に関係なく送るボタンの上に常に出す。
 - **子どもの画面**（`YouthPlayerHome`）：練習ノート（`YouthNoteForm`。場所・内容・痛み・痛いところ・疲れ・気分・動画1本）／きろく／栄養／その他。
   PHASE・GATE・プロトコルは出さない。1人1日1件（その日のうちは直せる＝同じ日の日報を書き換える）。列は `reports.practice_places`・`practice_content`、ほかは既存の列（vas・fatigue・mental・report_pain_sites・attachment_id）。
   痛いところは `y_` で始まる部位（仮。`YOUTH_PAIN_SITES`）。
@@ -430,10 +432,10 @@ grep -c "ConsultationRequestCard" src/App.jsx   # 2（定義＋使用）なら�
 公開の確認は、本番の JS に番号が入っているかで行う（`curl` で `/assets/index-*.js` を取り、`v15.14` を探す）。
 
 ```js
-const APP_BUILD = "v15.49";
+const APP_BUILD = "v15.50";
 ```
 
-本番に出ているのは `v15.49`（2026-12-18 公開）。
+本番に出ているのは `v15.50`（2026-12-20 公開）。
 
 過去に「全く改善されてない」が3回続き、原因が
 **App.jsx をリポジトリ直下に置いていて `src/` に入っていなかった**ことだった。
