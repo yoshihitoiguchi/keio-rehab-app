@@ -1788,9 +1788,9 @@ try {
     await coachLogin(p); await sleep(600);
     ok(!!(await p.$('[data-testid="youth-team-list"]')), "育成チームは全員を1つの一覧に");
     const order = await p.$$eval('[data-testid^="youth-row-"]', (els) => els.map((e) => [e.dataset.testid.replace("youth-row-", ""), e.dataset.flag]));
-    ok(order[0]?.[0] === "p-1" && order[0][1] === "1" && order[1]?.[0] === "p-3", "目立つ子（A）→ 記録のない子（C）→ そのほか の順 " + JSON.stringify(order));
+    ok(order[0]?.[0] === "p-1" && order[0][1] === "1" && order[1]?.[0] === "p-2" && order[2]?.[0] === "p-3", "目立つ子（A）が上、ほかは名前の順（記録のない子を上に寄せない） " + JSON.stringify(order));
     const rowC = await p.$eval('[data-testid="youth-row-p-3"]', (e) => e.innerText);
-    ok(rowC.includes("記録なし"), "C は「記録なし」と分かる");
+    ok(!rowC.includes("記録なし"), "休みの日は書かなくてよいので、C に「記録なし」を出さない");
     const rowA = await p.$eval('[data-testid="youth-row-p-1"]', (e) => e.innerText);
     ok(rowA.includes("学校・クラブ") && rowA.includes("痛み けっこう"), "A の行に 場所・内容・痛み が出る " + rowA.replace(/\n/g, " "));
     ok(!(await text(p)).includes("判定"), "一覧に判定の言葉は出ない");
@@ -1860,6 +1860,7 @@ try {
     let p = await newPage(st, { seenGuide: false });
     await playerLogin(p); await sleep(600);
     ok(!!(await p.$('[data-testid="youth-guide-child"]')), "子どもは最初に使い方を見る");
+    { const g = await p.$eval('[data-testid="youth-guide-child"]', (e) => e.innerText); ok(g.includes("休みの日は書かなくていい") && g.includes("栄養の動画は準備中です"), "使い方：休みの日は書かなくていい・栄養の動画は準備中"); }
     await shot(p, "youth-guide-child");
     await p.click('[data-testid="youth-guide-close"]'); await sleep(300);
     ok(!(await p.$('[data-testid="youth-guide-child"]')) && (await p.evaluate(() => localStorage.getItem("resprint.youthGuideSeen.child"))) === "1", "「はじめる」で閉じて、次からは出ない");
