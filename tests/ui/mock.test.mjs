@@ -1472,6 +1472,36 @@ try {
     ok(p.errs.length === 0, "例外なし " + p.errs.join("|"));
   });
 
+  await step("指導者：完全復帰の日を後から入れる（PHASE 10 の GATE を終えた日）", async () => {
+    const st = makeState({ injuryDaysAgo: 60, phase: 7 });
+    st.phaseHistory = [{ id: 71, player_id: "p-1", protocol_id: "hs", phase_number: 7, entered_at: iso(new Date(now.getTime() - 20 * 86400000)), left_at: null }];
+    const c = await newPage(st);
+    await coachLogin(c);
+    const inDetail = async (label) => { for (const e of await c.$$("button")) { const tt = await e.evaluate((x) => x.innerText.trim()); const inNav = await e.evaluate((x) => !!x.closest("nav")); if (tt === label && !inNav) { await e.evaluate((n) => n.scrollIntoView({ block: "center" })); await e.click(); return; } } throw new Error("no " + label); };
+    const setDate = (v) => c.evaluate((v) => {
+      const i = document.querySelector('input[aria-label="完全復帰の日"]');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(i, v);
+      i.dispatchEvent(new Event("input", { bubbles: true }));
+    }, v);
+    const pressSave = async () => { for (const e of await c.$$("button")) if ((await e.evaluate((n) => n.innerText.trim())) === "記録する") { await e.click(); break; } await sleep(400); };
+    await inDetail("記録"); await sleep(800);
+    await clickText(c, "完全復帰の日を入れる"); await sleep(300);
+    await setDate(dayStr(-25)); await pressSave();
+    ok((await text(c)).includes("PHASE 7 に入った日"), "いまの PHASE に入った日より前は選べない");
+    await setDate(dayStr(-10)); await pressSave();
+    ok((await text(c)).includes("完全復帰を記録しますか？"), "記録の前に確認が出る");
+    await clickText(c, "記録する", '[role="dialog"] button'); await sleep(1500);
+    const pp = st.patches.find((x) => x.p === "/rest/v1/players" && x.b.completed_at)?.b;
+    ok(pp && pp.current_phase === 10 && pp.completed_at.startsWith(dayStr(-10).slice(0, 4)) && new Date(pp.completed_at).getDate() === Number(dayStr(-10).slice(8)), "選んだ日で復帰が記録され、PHASE 10 に進む");
+    const ph = st.posts.find((x) => x.p === "/rest/v1/phase_history")?.b;
+    ok(ph?.phase_number === 10 && ph.entered_at === pp.completed_at, "PHASE 10 に入った日も同じ日になる（復帰の日数はこの日から）");
+    ok(st.patches.some((x) => x.p === "/rest/v1/phase_history" && x.b.left_at === pp.completed_at), "PHASE 7 はその日で閉じる");
+    ok(st.posts.some((x) => x.p === "/rest/v1/messages" && x.b.content.startsWith("【復帰の記録】")), "選手にチャットで知らせる");
+    let t = await text(c);
+    ok(t.includes(`完全復帰：${dayStr(-10)}`) && t.includes("日付を直す"), "記録した日が出て、あとから直せる");
+    ok(await noOverflow(c) && c.errs.length === 0, "横にはみ出さない・例外なし " + c.errs.join("|"));
+  });
+
   await step("指導者：面談を追加する（2週間の面談のあとも必要なときに）", async () => {
     const st = makeState({ injuryDaysAgo: 20 });
     st.slots.unshift({ id: "slot-0", org_id: "default", datetime: `${dayStr(-4)} 18:00`, booked_by: "p-1", matched_roles: ["coach", "doctor"], zoom_url: null });
@@ -1492,7 +1522,8 @@ try {
     ok((await text(c)).includes("日時を1つだけ書いてください"), "範囲を書いたら、1つにするよう出る");
     await c.evaluate(() => { const i = document.querySelector('input[placeholder="11月12日 13時"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(i, ""); i.dispatchEvent(new Event("input", { bubbles: true })); });
     await c.type('input[placeholder="11月12日 13時"]', `${y}年2月3日 13時`); await sleep(200);
-    await clickText(c, "入れる"); await sleep(1000);
+    for (const e of await c.$$("button")) if ((await e.evaluate((n) => n.innerText.trim())) === "入れる") { await e.click(); break; }
+    await sleep(1000);
     const made = st.posts.find((x) => x.p === "/rest/v1/slots" && !Array.isArray(x.b))?.b;
     ok(made?.datetime === `${y}-02-03 13:00` && made.booked_by === "p-1", "書いた日時で面談の枠を作って入れられる");
     const t = await text(c);
