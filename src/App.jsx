@@ -373,7 +373,7 @@ function errText(err) {
 
 // 画面右上に表示するビルド識別子。
 // デプロイが反映されているかを一目で確認するためのもの。
-const APP_BUILD = "v15.57";
+const APP_BUILD = "v15.58";
 // 種目の動画の「共通の動画」を書き換えられる組織（v51。ほかの組織の指導者が登録した動画は、その組織にだけ出る）
 const VIDEO_MASTER_ORG = "keiotf";
 
@@ -6786,6 +6786,8 @@ function PlayerDetailPanel({
           <>
           {!injuredNow && <InjuryStartCard player={player} protocols={protocols} setCoachPlayers={setCoachPlayers} />}
 
+          {hasProtocol && <ReturnDateCard player={player} protocol={protocol} setCoachPlayers={setCoachPlayers} />}
+
           {hasProtocol && <ReinjuryCard player={player} protocol={protocol} setCoachPlayers={setCoachPlayers} />}
 
           <DemoPlayerToggle player={player} setCoachPlayers={setCoachPlayers} />
@@ -10768,6 +10770,221 @@ function DemoPlayerToggle({ player, setCoachPlayers }) {
           className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${player.isDemo ? "translate-x-5" : ""}`}
         />
       </button>
+    </div>
+  );
+}
+
+// 完全復帰の日を後から入れる（v15.58。作者の依頼 2026-12-21）
+//   指導者が日付を選び、「最後の PHASE の GATE を終えて完全復帰した日」として記録する。
+//   最後の PHASE にまだ入っていなければ、その日に最後の PHASE に入ったことにする（復帰の日数はこの日から数える）。
+//   すでに最後の PHASE にいれば、復帰の記録（completed_at）だけをその日にする。記録したあとも日付を直せる。
+function returnDateIso(date) {
+  return new Date(`${date}T12:00:00`).toISOString();
+}
+function ReturnDateCard({ player, protocol, setCoachPlayers }) {
+  const [open, setOpen] = useState(false);
+  const [date, setDate] = useState(todayStr());
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState(null);
+  const role = useStaffRole();
+  const last = phaseCountOf(protocol);
+  const history = player.phaseHistory || [];
+  const completed = Boolean(player.completedAt);
+  // このカードで入れた最後の PHASE の行（入った日時が復帰の日時と同じ）。日付を直すときは一緒に動かす
+  const lastEntry = [...history].reverse().find((h) => h.phaseNumber === last) || null;
+  const linkedEntry = completed && lastEntry && lastEntry.enteredAt === player.completedAt ? lastEntry : null;
+  const openEntry = [...history].reverse().find((h) => !h.leftAt) || null;
+
+  useEffect(() => {
+    setOpen(false);
+    setError(null);
+  }, [player.id]);
+
+  const startForm = () => {
+    setDate(completed ? toLocalDate(new Date(player.completedAt)) : todayStr());
+    setError(null);
+    setOpen(true);
+  };
+
+  // 選べるいちばん早い日（受傷日・再受傷日・いまの PHASE に入った日のうち遅いもの）
+  const earliest = () => {
+    const days = [];
+    if (player.injuryDate) days.push({ d: String(player.injuryDate).slice(0, 10), label: "受傷日" });
+    if (player.reinjuryDate) days.push({ d: String(player.reinjuryDate).slice(0, 10), label: "再受傷日" });
+    let ref = null;
+    if (linkedEntry) {
+      const idx = history.indexOf(linkedEntry);
+      ref = idx > 0 ? history[idx - 1] : null;
+    } else if (player.currentPhase >= last) {
+      ref = lastEntry;
+    } else {
+      ref = openEntry;
+    }
+    if (ref?.enteredAt) days.push({ d: toLocalDate(new Date(ref.enteredAt)), label: `PHASE ${ref.phaseNumber} に入った日` });
+    return days.sort((a, b) => b.d.localeCompare(a.d))[0] || null;
+  };
+
+  const save = async () => {
+    if (!date) return;
+    if (date > todayStr()) {
+      setError("今日より後の日付は選べません。");
+      return;
+    }
+    const min = earliest();
+    if (min && date < min.d) {
+      setError(`${min.label}（${min.d}）より前の日付は選べません。`);
+      return;
+    }
+    const at = returnDateIso(date);
+    const willEnterLast = !completed && player.currentPhase < last;
+    const sure = await askConfirm(
+      completed ? "完全復帰の日を直しますか？" : `${player.name}の完全復帰を記録しますか？`,
+      {
+        body: willEnterLast
+          ? `${date} に PHASE ${last} の GATE を終えて完全復帰した日として記録します。PHASE ${player.currentPhase} から PHASE ${last} に進めます。`
+          : `${date} を PHASE ${last} の GATE を終えて完全復帰した日として記録します。`,
+        okLabel: "記録する",
+      }
+    );
+    if (!sure) return;
+    setSaving(true);
+    setError(null);
+    try {
+      let historyNext = history;
+      if (willEnterLast) {
+        // いまの PHASE をその日で閉じ、最後の PHASE をその日から始める
+        await sb(`phase_history?player_id=eq.${encodeURIComponent(player.id)}&left_at=is.null`, {
+          method: "PATCH",
+          body: JSON.stringify({ left_at: at }),
+          prefer: "return=minimal",
+        });
+        const [hist] = await sbInsert("phase_history", {
+          player_id: player.id,
+          protocol_id: player.protocolId,
+          phase_number: last,
+          entered_at: at,
+        });
+        historyNext = [
+          ...history.map((h) => (h.leftAt ? h : { ...h, leftAt: at })),
+          ...(hist ? [normalizePhaseHistoryEntry(hist)] : []),
+        ];
+      } else if (linkedEntry) {
+        // このカードで入れた最後の PHASE の始まり（と、その前の PHASE の終わり）も同じ日に動かす
+        const idx = history.indexOf(linkedEntry);
+        const prev = idx > 0 ? history[idx - 1] : null;
+        await sb(`phase_history?id=eq.${encodeURIComponent(linkedEntry.id)}`, {
+          method: "PATCH",
+          body: JSON.stringify({ entered_at: at }),
+          prefer: "return=minimal",
+        });
+        if (prev && prev.leftAt === linkedEntry.enteredAt) {
+          await sb(`phase_history?id=eq.${encodeURIComponent(prev.id)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ left_at: at }),
+            prefer: "return=minimal",
+          });
+        }
+        historyNext = history.map((h) =>
+          h === linkedEntry ? { ...h, enteredAt: at } : h === prev && prev.leftAt === linkedEntry.enteredAt ? { ...h, leftAt: at } : h
+        );
+      }
+      const count = protocol?.phases?.[last - 1]?.conditions?.length ?? 0;
+      const patch = { completed_at: at };
+      if (willEnterLast) {
+        patch.current_phase = last;
+        patch.checklist = Array(count).fill(true);
+      }
+      await sbUpdate("players", player.id, patch);
+      let msg = null;
+      if (!completed) {
+        try {
+          [msg] = await sbInsert("messages", {
+            player_id: player.id,
+            sender: "staff",
+            staff_role: role,
+            content: `【復帰の記録】${date} を PHASE ${last} の GATE を終えて完全復帰した日として記録しました。`,
+          });
+        } catch {
+          // 知らせられなくても、記録そのものは終わっている
+        }
+      }
+      setCoachPlayers((prev) =>
+        prev.map((p) =>
+          p.id === player.id
+            ? {
+                ...p,
+                completedAt: at,
+                ...(willEnterLast ? { currentPhase: last, checklist: patch.checklist } : {}),
+                phaseHistory: historyNext,
+                messages: msg ? [...p.messages, normalizeMessage(msg)] : p.messages,
+              }
+            : p
+        )
+      );
+      setOpen(false);
+    } catch (err) {
+      setError(errText(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="bg-white rounded-xl border border-slate-200 p-5">
+      <div className="flex items-center justify-between gap-2">
+        <h4 className="text-sm font-bold text-slate-700 flex items-center gap-1.5">
+          <Trophy size={16} className="text-green-600" /> 完全復帰
+        </h4>
+        {!open && (
+          <button
+            onClick={startForm}
+            className="text-xs font-bold text-blue-600 border border-blue-200 rounded-full px-3 py-1.5"
+          >
+            {completed ? "日付を直す" : "完全復帰の日を入れる"}
+          </button>
+        )}
+      </div>
+      {completed && !open && (
+        <p className="mt-2 text-sm text-slate-700">
+          PHASE {last} の GATE を終えて完全復帰：
+          <span className="font-bold">{toLocalDate(new Date(player.completedAt))}</span>
+        </p>
+      )}
+      {open && (
+        <div className="mt-3 space-y-3">
+          <label className="block">
+            <span className="text-xs font-bold text-slate-600">PHASE {last} の GATE を終えて完全復帰した日</span>
+            <input
+              type="date"
+              value={date}
+              max={todayStr()}
+              aria-label="完全復帰の日"
+              onChange={(e) => setDate(e.target.value)}
+              className="mt-1 w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+            />
+          </label>
+          {!completed && player.currentPhase < last && (
+            <p className="text-xs text-slate-500">PHASE {player.currentPhase} から PHASE {last} に進め、この日を最後の PHASE に入った日にします。</p>
+          )}
+          <div className="flex gap-2">
+            <button
+              onClick={() => setOpen(false)}
+              disabled={saving}
+              className="ml-auto px-4 py-2.5 rounded-lg border border-slate-200 text-sm text-slate-600"
+            >
+              やめる
+            </button>
+            <button
+              onClick={save}
+              disabled={saving || !date}
+              className="px-4 py-2.5 rounded-lg bg-slate-800 text-white text-sm font-bold disabled:bg-slate-300"
+            >
+              {saving ? "記録中..." : "記録する"}
+            </button>
+          </div>
+        </div>
+      )}
+      {error && <p className="text-xs text-red-500 mt-2">{error}</p>}
     </div>
   );
 }
