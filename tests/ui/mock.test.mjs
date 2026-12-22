@@ -292,7 +292,8 @@ async function coachLogin(p, role = "コーチ") {
   await sleep(1200);
 }
 const noOverflow = (p) => p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
-async function step(name, fn) { try { await fn(); } catch (e) { ok(false, `${name}: ${e.message}`); } }
+// STEP="…" を付けると、名前にその文字を含む確認だけを動かす（失敗した分の再確認用）
+async function step(name, fn) { if (process.env.STEP && !name.includes(process.env.STEP)) return; try { await fn(); } catch (e) { ok(false, `${name}: ${e.message}`); } }
 
 try {
   browser = await puppeteer.launch({ executablePath: CHROME, headless: true, userDataDir: profile, timeout: 180000, protocolTimeout: 180000,
@@ -312,15 +313,45 @@ try {
     const p = await newPage(makeState({ injuryDaysAgo: 3 }), { seenGuide: false });
     await playerLogin(p);
     const tabs = await p.$$eval("nav button", (a) => a.map((n) => n.innerText.replace(/\d+/g, "").trim()));
-    ok(tabs.join("/") === "ホーム/メニュー/日報/連絡・面談/使い方/その他", "選手の下タブが6つ（チャットは「連絡・面談」に）");
+    ok(tabs.join("/") === "ホーム/補助トレ/日報/連絡・面談/使い方/その他", "選手の下タブが6つ（チャットは「連絡・面談」に）");
     let t = await text(p);
     ok(t.includes("毎日、日報を送る") && t.includes("Strength / Eccentric は続ける"), "初めてのログインでは「使い方」が開き、続ける種目の説明がある");
-    for (const [label, want] of [["ホーム", false], ["メニュー", false], ["日報", false], ["連絡・面談", false], ["その他", true]]) {
+    for (const [label, want] of [["ホーム", false], ["補助トレ", false], ["日報", false], ["連絡・面談", false], ["その他", true]]) {
       await clickText(p, label, "nav button"); await sleep(400);
       ok((await text(p)).includes("このアプリは診断を行いません") === want && (await noOverflow(p)), `「${label}」：免責文は${want ? "出る" : "出ない"}・横にはみ出さない`);
     }
     await clickText(p, "ホーム", "nav button"); await sleep(300);
     ok(!(await text(p)).includes("面談をしましょう"), "受傷から2週間たっていない選手には、面談の案内は出ない");
+    ok(p.errs.length === 0, "例外なし " + p.errs.join("|"));
+  });
+
+  await step("選手：GATE と補助トレーニングの違い（v15.59）", async () => {
+    const st = makeState({ phase: 5, injuryDaysAgo: 3 });
+    const p = await newPage(st);
+    const shot = async (n) => { if (process.env.SHOT_DIR) await p.screenshot({ path: process.env.SHOT_DIR + "/" + n + ".png", fullPage: true }); };
+    await playerLogin(p);
+    await clickText(p, "ホーム", "nav button"); await sleep(600);
+    let t = await text(p);
+    ok(t.includes("PHASE 6 に進む条件：GATE（0/2）") && t.includes("補助トレーニングを全部やり終えていなくても進めます"), "GATE の見出しと、進む条件は GATE だけという文が出る");
+    ok(t.indexOf("に進む条件：GATE") < t.indexOf("種目と負荷のステップを見る"), "GATE が続ける種目の案内より上に出る");
+    await shot("gate-home");
+    await clickText(p, "PHASE を進める", "button"); await sleep(1000);
+    const top = await p.evaluate(() => document.getElementById("gate-panel").getBoundingClientRect().top);
+    ok(top >= 0 && top < 400, "「PHASE を進める」で GATE まで送る " + top);
+    // 補助トレーニングを1つも記録しなくても、GATE がそろえば進める
+    st.checks = [0, 1].map((i) => ({ id: i + 1, player_id: "p-1", phase_number: 5, item_index: i, checker_role: "self", result: true, created_at: iso(now) }));
+    await p.reload({ waitUntil: "networkidle0" }); await sleep(800);
+    await clickText(p, "ホーム", "nav button"); await sleep(600);
+    await p.click('#gate-panel input[type="checkbox"]'); await sleep(200);
+    ok(await p.$$eval("#gate-panel button", (a) => a.some((n) => n.innerText.includes("次のPHASEへ進む") && !n.disabled)) && !(st.logs || []).length, "補助トレーニングの記録がなくても、次の PHASE へ進むボタンが押せる");
+    await clickText(p, "補助トレ", "nav button"); await sleep(900);
+    t = await text(p);
+    ok(t.includes("補助トレーニング（PHASE 5時点）") && t.includes("PHASE を進める条件は GATE だけです") && !t.includes("GATE種目外"), "補助トレーニングの画面にも、進む条件は GATE だけと出る");
+    ok(await noOverflow(p), "横にはみ出さない");
+    await shot("gate-hojo");
+    await clickText(p, "日報", "nav button"); await sleep(600);
+    ok((await p.$('textarea[placeholder^="練習日誌"]')) && !(await text(p)).includes("本音"), "日報の自由記述は「練習日誌」");
+    await shot("gate-report");
     ok(p.errs.length === 0, "例外なし " + p.errs.join("|"));
   });
 
@@ -394,7 +425,7 @@ try {
     await p.evaluate(() => [...document.querySelectorAll("label")].find((l) => l.innerText.includes("Strength / Eccentric は続け")).querySelector("input").click());
     await sleep(200);
     ok((await adv()) === false, "チェックを入れると進める");
-    await clickText(p, "メニュー", "nav button"); await sleep(900);
+    await clickText(p, "補助トレ", "nav button"); await sleep(900);
     t = await text(p);
     const order = [t.indexOf("Strength / Eccentric は続ける"), t.indexOf("Bilateral RDL"), t.indexOf("Nordic Hamstring"), t.indexOf("そのほかの種目"), t.indexOf("Jump / Hop")];
     ok(order.every((x) => x > 0) && order[0] < order[1] && order[2] < order[3] && order[3] < order[4], "メニューの一番上に Strength / Eccentric が固定で開いて出る " + order.join(","));
@@ -425,7 +456,7 @@ try {
     t = await text(p);
     ok(!t.includes("Strength / Eccentric") && !t.includes("から最後まで続ける") && !t.includes("ことを確認しました"), "ホーム：案内・ロードマップの2本目の線・確認のチェックが出ない");
     ok((await p.$$eval("button", (a) => a.find((n) => n.innerText.includes("次のPHASEへ進む"))?.disabled)) === false, "条件がそろえば、チェックなしでそのまま進める");
-    await clickText(p, "メニュー", "nav button"); await sleep(900);
+    await clickText(p, "補助トレ", "nav button"); await sleep(900);
     t = await text(p);
     ok(t.includes("Bilateral RDL") === false || !t.includes("そのほかの種目"), "メニュー：緑の固定枠は出ず、今までどおりのカテゴリ表示");
     ok(!t.includes("は続ける") && p.errs.length === 0, "メニューに案内の文が出ない・例外なし " + p.errs.join("|"));
@@ -568,7 +599,7 @@ try {
     const c = await newPage(st);
     await coachLogin(c);
     let t = await text(c);
-    const chips = await c.$$eval("button", (a) => a.map((n) => n.innerText.replace(/\d+/g, "").trim()).filter((x) => ["日報", "GATE", "メニュー", "記録", "チャット"].includes(x)));
+    const chips = await c.$$eval("button", (a) => a.map((n) => n.innerText.replace(/\d+/g, "").trim()).filter((x) => ["日報", "GATE", "補助トレ", "記録", "チャット"].includes(x)));
     ok(["日報", "GATE", "記録", "チャット"].every((x) => chips.includes(x)), "選手の詳細に「日報／GATE／メニュー／記録／チャット」の切り替えがある");
     ok(t.includes("本日の日報") && !t.includes("治療介入の記録") && !t.includes("さんとのチャット"), "最初は日報だけが出る（1ページに全部は並べない）");
     ok(!st.patches.some((x) => x.p === "/rest/v1/messages"), "選手を開いただけでは、チャットを既読にしない");
@@ -586,9 +617,9 @@ try {
     await playerLogin(p);
     t = await text(p);
     ok(!t.includes("足りないもの") && !t.includes("現在のステップ"), "選手ホーム：条件の繰り返し表示をやめた");
-    await clickText(p, "メニュー", "nav button"); await sleep(900);
+    await clickText(p, "補助トレ", "nav button"); await sleep(900);
     t = await text(p);
-    ok(!t.includes("患部外トレーニング") && !t.includes("いまの PHASE のメニュー"), "メニュー：中身のないカードは出さない");
+    ok(!t.includes("患部外トレーニング") && !t.includes("いまの PHASE の補助トレーニング"), "メニュー：中身のないカードは出さない");
     await clickText(p, "その他", "nav button"); await sleep(900);
     ok(!(await text(p)).includes("未到達"), "その他：記録のない PHASE の空の棒を並べない");
   });
@@ -636,7 +667,7 @@ try {
     await p.reload({ waitUntil: "networkidle0" }); await sleep(1500);
     ok(!(await text(p)).includes("同意して使う"), "同意済みなら、次からは出ない");
     // 今日やった種目
-    await clickText(p, "メニュー", "nav button"); await sleep(900);
+    await clickText(p, "補助トレ", "nav button"); await sleep(900);
     await clickText(p, "やった"); await sleep(600);
     ok(st.logs?.length === 1 && st.logs[0].player_id === "p-1" && /^\d{4}-\d{2}-\d{2}$/.test(st.logs[0].done_on) && (await text(p)).includes("今日やった"), "メニューの種目に「やった」を記録できる");
     ok(await noOverflow(p) && p.errs.length === 0, "横にはみ出さない・例外なし " + p.errs.join("|"));
@@ -679,7 +710,7 @@ try {
     await c.type('textarea[placeholder^="例：左ハム"]', "張りが残る");
     await clickText(c, "残す"); await sleep(600);
     ok(st2.notes?.[0]?.body === "張りが残る" && st2.notes[0].player_id === "p-1" && (await text(c)).includes("選手の画面には出ません"), "申し送りメモを残せる");
-    for (const e of await c.$$("button")) { const tt = await e.evaluate((x) => x.innerText.trim()); const inNav = await e.evaluate((x) => !!x.closest("nav")); if (tt === "メニュー" && !inNav) { await e.click(); break; } }
+    for (const e of await c.$$("button")) { const tt = await e.evaluate((x) => x.innerText.trim()); const inNav = await e.evaluate((x) => !!x.closest("nav")); if (tt === "補助トレ" && !inNav) { await e.click(); break; } }
     await sleep(900);
     ok((await text(c)).includes("今日 実施・7日で1回") && (await text(c)).includes("今日 未実施"), "指導者は、種目ごとの実施状況を見られる");
     await clickText(c, "その他", "nav button"); await sleep(700);
@@ -705,7 +736,7 @@ try {
     st.meetingNotes = [{ id: 1, player_id: "p-1", held_on: "2026-10-05", author_role: "doctor", body: "次回は2週間後。RDL の負荷は据え置き。", created_at: iso(now) }];
     const p = await newPage(st);
     await playerLogin(p);
-    await clickText(p, "メニュー", "nav button"); await sleep(1000);
+    await clickText(p, "補助トレ", "nav button"); await sleep(1000);
     const links = await p.$$eval("a", (a) => a.filter((n) => n.innerText.includes("動きを見る")).map((n) => n.href));
     ok(links.length >= 1 && links.some((h) => h.startsWith("https://www.youtube.com/results?search_query=Bilateral%20RDL")), "動画が未登録の種目は、「動きを見る」で種目名の YouTube 検索が開く");
     ok(links.every((h) => !h.includes("Jump%20Lv1%EF%BD%9C")) , "検索には、種目名の部分だけを使う");
@@ -726,7 +757,7 @@ try {
     const c = await newPage(st2);
     await coachLogin(c);
     const inDetail = async (label) => { for (const e of await c.$$("button")) { const tt = await e.evaluate((x) => x.innerText.trim()); const inNav = await e.evaluate((x) => !!x.closest("nav")); if (tt === label && !inNav) { await e.evaluate((n) => n.scrollIntoView({ block: "center" })); await e.click(); return; } } throw new Error("no " + label); };
-    await inDetail("メニュー"); await sleep(1000);
+    await inDetail("補助トレ"); await sleep(1000);
     await clickText(c, "動画を登録"); await sleep(400);
     await c.type('[role="dialog"] input', "https://youtu.be/QQQ111");
     await clickText(c, "保存する", '[role="dialog"] button'); await sleep(700);
@@ -750,7 +781,7 @@ try {
     await clickText(c, "プロトコル", "nav button"); await sleep(800);
     await clickText(c, "よくある質問 1件"); await sleep(300);
     t = await text(c);
-    ok(t.includes("よくある質問（選手のメニューに出ます）") && t.includes("Mini Hurdle の「狭め」はどのくらい？"), "プロトコルの画面で、よくある質問を開いて見られる");
+    ok(t.includes("よくある質問（選手の「補助トレ」に出ます）") && t.includes("Mini Hurdle の「狭め」はどのくらい？"), "プロトコルの画面で、よくある質問を開いて見られる");
     await c.type('input[placeholder="質問"]', "ウエイトはいつから解禁？");
     await c.type('textarea[placeholder="答え"]', "両脚の RDL ができるようになったら解禁です。");
     await clickText(c, "質問を追加"); await sleep(700);
@@ -767,7 +798,7 @@ try {
     const c = await newPage(st);
     await coachLogin(c);
     let t = await text(c);
-    ok(t.includes("本音とコメント") && t.includes("正直、走るのが少し怖いです"), "指導者の日報に、本音とコメントの欄が出る");
+    ok(t.includes("練習日誌とコメント") && t.includes("正直、走るのが少し怖いです"), "指導者の日報に、練習日誌とコメントの欄が出る");
     await clickText(c, "コメントする"); await sleep(300);
     await c.type('textarea[placeholder="コメント"]', "怖さがあるのは自然です。");
     ok(!(await c.$('input[aria-label="書く人の名前"]')), "名前の入力欄はない（チャットと同じく立場を選ぶ）");
@@ -958,7 +989,7 @@ try {
     const card = await p.evaluate(() => document.querySelector('[data-testid="weekly-review"]')?.innerText || "");
     const row = (label) => card.split("\n").find((l) => l.startsWith(label)) || "";
     ok(card.includes("今週のふり返り") && card.includes("この7日") && card.includes("その前の7日"), "選手ホームに「今週のふり返り」が出る");
-    ok(/2日\s+2日/.test(row("記録した日")) && /3回\s+1回/.test(row("メニューの「やった」")), "日報の日数と「やった」の回数を2週で並べる " + JSON.stringify(card));
+    ok(/2日\s+2日/.test(row("記録した日")) && /3回\s+1回/.test(row("補助トレの「やった」")), "日報の日数と「やった」の回数を2週で並べる " + JSON.stringify(card));
     ok(/2\.5\s+5/.test(row("痛みの平均")) && /3\s+4/.test(row("疲労度の平均")) && /7\.5\s+7/.test(row("睡眠の質の平均")), "痛み・疲労度・睡眠の質の平均を並べる");
     ok(/6\.5時間\s+—/.test(row("睡眠時間の平均")) && !row("練習の負荷の合計") && !row("体調「悪い」の日"), "睡眠時間の平均を並べる。記録のない項目の行は出さない " + JSON.stringify(row("睡眠時間の平均")));
     ok(!/良く|悪く|改善|悪化/.test(card), "良い・悪いは書かない");
@@ -1066,14 +1097,14 @@ try {
     ok(cal && cal.g.startsWith("https://calendar.google.com/calendar/render?") && cal.g.includes(startUtc), "Google カレンダーのリンクも同じ時刻");
     ok(!(await p.evaluate(() => document.body.innerText)).includes("山田 太郎の面談"), "予定に選手名は入れない");
     // 選手：全部やった
-    await clickText(p, "メニュー", "nav button"); await sleep(800);
+    await clickText(p, "補助トレ", "nav button"); await sleep(800);
     let t = await text(p);
-    ok(t.includes("今日の分を全部やった"), "メニューに「今日の分を全部やった」が出る");
-    await clickText(p, "今日の分を全部やった", "button"); await sleep(600);
+    ok(t.includes("全種目をまとめて「やった」にする"), "メニューに「全種目をまとめて「やった」にする」が出る");
+    await clickText(p, "全種目をまとめて「やった」にする", "button"); await sleep(600);
     t = await text(p);
     const posted = st.posts.filter((x) => x.p === "/rest/v1/exercise_logs");
     ok(posted.length === 1 && Array.isArray(posted[0].b) && posted[0].b.length >= 2 && posted[0].b.every((r) => r.player_id === "p-1"), "まだの種目をまとめて1回で記録する " + JSON.stringify(posted.map((x) => x.b?.length)));
-    ok(t.includes("今日の分はすべて記録しました") && !t.includes("今日の分を全部やった"), "記録したら「すべて記録しました」に変わる");
+    ok(t.includes("今日はすべての種目を記録しました") && !t.includes("全種目をまとめて「やった」にする"), "記録したら「すべて記録しました」に変わる");
     ok(await noOverflow(p) && p.errs.length === 0, "横にはみ出さない・例外なし " + p.errs.join("|"));
     await p.close();
 
@@ -1169,14 +1200,14 @@ try {
     await p.keyboard.press("Enter"); await sleep(1200);
     await clickText(p, "山田 太郎"); await sleep(400);
     await p.type('input[maxlength="4"]', "1111"); await p.keyboard.press("Enter"); await sleep(1500);
-    for (const label of ["ホーム", "メニュー", "日報", "連絡・面談", "使い方"]) {
+    for (const label of ["ホーム", "補助トレ", "日報", "連絡・面談", "使い方"]) {
       await clickText(p, label, "nav button"); await sleep(500);
       const m = (await text(p)).match(bad);
       ok(!m, `選手「${label}」：表記がそろっている ${m ? "→ " + m[0] : ""}`);
     }
     const c = await newPage(makeState({ injuryDaysAgo: 20 }));
     await coachLogin(c);
-    for (const label of ["選手", "プロトコル", "メニュー", "日程調整"]) {
+    for (const label of ["選手", "プロトコル", "補助トレ", "日程調整"]) {
       await clickText(c, label, "nav button"); await sleep(700);
       const m = (await text(c)).match(bad);
       ok(!m, `指導者「${label}」：表記がそろっている ${m ? "→ " + m[0] : ""}`);
@@ -1208,7 +1239,7 @@ try {
     const p = await newPage(st);
     await coachLogin(p);
     const ctabs = await p.$$eval("nav button", (a) => a.map((n) => n.innerText.replace(/\d+/g, "").trim()));
-    ok(ctabs.join("/") === "選手/プロトコル/メニュー/日程調整/その他", "指導者の下タブ");
+    ok(ctabs.join("/") === "選手/プロトコル/補助トレ/日程調整/その他", "指導者の下タブ");
     let t = await text(p);
     ok(t.includes("面談未実施") && t.includes("面談がまだ行われていません"), "受傷2週間・面談未実施の選手が、一覧と詳細で分かる");
     ok((await p.$$eval("nav button", (a) => a[0].innerText.replace(/\D/g, ""))) === "1", "対応が必要な人数がタブに出る");
@@ -1281,7 +1312,7 @@ try {
     const st = makeState({ injuryDaysAgo: 3 });
     const c = await newPage(st);
     await coachLogin(c);
-    for (const e of await c.$$("button")) if ((await e.evaluate((n) => n.innerText.trim())) === "メニュー" && !(await e.evaluate((n) => !!n.closest("nav")))) { await e.click(); break; }
+    for (const e of await c.$$("button")) if ((await e.evaluate((n) => n.innerText.trim())) === "補助トレ" && !(await e.evaluate((n) => !!n.closest("nav")))) { await e.click(); break; }
     await sleep(900);
     let t = await text(c);
     ok(t.includes("患部外トレーニング") && t.includes("まだ選んでいません") && !t.includes("ベンチプレス"), "指導者：リストは最初は畳んである");
@@ -1304,7 +1335,7 @@ try {
 
     const p = await newPage(st);
     await playerLogin(p);
-    await clickText(p, "メニュー", "nav button"); await sleep(900);
+    await clickText(p, "補助トレ", "nav button"); await sleep(900);
     t = await text(p);
     ok(t.includes("患部外トレーニング") && t.includes("ベンチプレス") && t.includes("チューブ外旋") && t.includes("15回×3set") && !t.includes("懸垂") && !t.includes("個別に追加"),
        "選手：選ばれた項目と個別に足した種目だけが見える（追加のボタンはない）");
@@ -1313,7 +1344,7 @@ try {
     const st2 = makeState({ injuryDaysAgo: 3 }); st2.noCustomTable = true;
     const c2 = await newPage(st2);
     await coachLogin(c2);
-    for (const e of await c2.$$("button")) if ((await e.evaluate((n) => n.innerText.trim())) === "メニュー" && !(await e.evaluate((n) => !!n.closest("nav")))) { await e.click(); break; }
+    for (const e of await c2.$$("button")) if ((await e.evaluate((n) => n.innerText.trim())) === "補助トレ" && !(await e.evaluate((n) => !!n.closest("nav")))) { await e.click(); break; }
     await sleep(900);
     t = await text(c2);
     ok(t.includes("リストから選ぶ") && !t.includes("個別に追加") && c2.errs.length === 0, "DB の更新（v38）前は「個別に追加」を出さず、リストからの選択はそのまま使える");
@@ -1540,7 +1571,7 @@ try {
     await playerLogin(p);
     const navs = await p.$$eval("nav button", (bs) => bs.map((b) => b.innerText.trim()));
     let t = await text(p);
-    ok(!navs.some((x) => x.includes("メニュー")) && !t.includes("PHASE") && !t.includes("復帰ロードマップ") && !t.includes("今日のメニュー"), "怪我なしの選手にはメニュー・PHASE・ロードマップを出さない " + navs.join(","));
+    ok(!navs.some((x) => x.includes("補助トレ")) && !t.includes("PHASE") && !t.includes("復帰ロードマップ") && !t.includes("補助トレーニング"), "怪我なしの選手にはメニュー・PHASE・ロードマップを出さない " + navs.join(","));
     await clickText(p, "日報", "nav button"); await sleep(500);
     ok(!!(await p.$('[data-testid="daily-record-form"]')) && !(await p.$('input[data-testid="vas"]')), "毎日の記録が1つのカードに出る（患部の痛みは出さない）");
     await clickText(p, "送信する"); await sleep(300);
@@ -1604,7 +1635,7 @@ try {
     await clickText(c, "すべて"); await sleep(200);
     await clickText(c, "佐藤 花子"); await sleep(500);
     const tabs = await c.$$eval("div.sticky button", (bs) => bs.map((b) => b.innerText.trim()));
-    ok(!tabs.some((x) => x.startsWith("GATE") || x.startsWith("メニュー")), "怪我なしの選手の詳細には GATE・メニューを出さない " + tabs.join(","));
+    ok(!tabs.some((x) => x.startsWith("GATE") || x.startsWith("補助トレ")), "怪我なしの選手の詳細には GATE・メニューを出さない " + tabs.join(","));
     t = await text(c);
     ok(t.includes("毎日のコンディション") && t.includes("該当する基準") && !!(await c.$('[data-testid="pain-sites"]')), "詳細に今日の記録・該当する基準・痛みの部位が出る");
     ok(!!(await c.$('[data-testid="chart-load"]')) && !!(await c.$('[data-testid="chart-sleep"]')) && !!(await c.$('[data-testid="chart-condition"]')), "睡眠時間・負荷（きつさ×練習時間）・体調のグラフ");
