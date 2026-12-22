@@ -373,7 +373,7 @@ function errText(err) {
 
 // 画面右上に表示するビルド識別子。
 // デプロイが反映されているかを一目で確認するためのもの。
-const APP_BUILD = "v15.58";
+const APP_BUILD = "v15.59";
 // 種目の動画の「共通の動画」を書き換えられる組織（v51。ほかの組織の指導者が登録した動画は、その組織にだけ出る）
 const VIDEO_MASTER_ORG = "keiotf";
 
@@ -3851,7 +3851,7 @@ function CoachDashboard({
   const tabs = [
     { key: "players", label: "選手", icon: Users, badge: attention },
     { key: "protocols", label: "プロトコル", icon: ClipboardList },
-    { key: "menus", label: "メニュー", icon: Dumbbell },
+    { key: "menus", label: "補助トレ", icon: Dumbbell },
     { key: "scheduling", label: "日程調整", icon: CalendarRange },
     { key: "settings", label: "その他", icon: MoreHorizontal },
   ];
@@ -4730,7 +4730,7 @@ function MenuLibraryManagement({ orgId, masterProtocols, phaseMenus, setPhaseMen
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
       <div className="space-y-3">
-        <h3 className="font-bold text-slate-700 text-sm">登録済みメニュー ({phaseMenus.length})</h3>
+        <h3 className="font-bold text-slate-700 text-sm">登録済みの補助トレーニング ({phaseMenus.length})</h3>
         {Array.from({ length: 20 }, (_, i) => i + 1).map((n) => {
           const menusForPhase = phaseMenus.filter((m) => m.phaseNumber === n);
           if (menusForPhase.length === 0) return null;
@@ -4766,12 +4766,12 @@ function MenuLibraryManagement({ orgId, masterProtocols, phaseMenus, setPhaseMen
             </div>
           );
         })}
-        {phaseMenus.length === 0 && <p className="text-sm text-slate-400">まだメニューが登録されていません。</p>}
+        {phaseMenus.length === 0 && <p className="text-sm text-slate-400">補助トレーニングは、まだ登録されていません。</p>}
       </div>
 
       <div className="bg-white rounded-xl border border-slate-200 p-5 h-fit">
         <h3 className="font-bold text-slate-700 text-sm mb-4 flex items-center gap-1.5">
-          <Dumbbell size={16} className="text-blue-600" /> 新しいメニューを追加
+          <Dumbbell size={16} className="text-blue-600" /> 補助トレーニングを追加
         </h3>
         <label className="text-xs text-slate-500">対象プロトコル</label>
         <select
@@ -4798,7 +4798,7 @@ function MenuLibraryManagement({ orgId, masterProtocols, phaseMenus, setPhaseMen
             </option>
           ))}
         </select>
-        <label className="text-xs text-slate-500">メニュー名</label>
+        <label className="text-xs text-slate-500">種目名</label>
         <input
           value={name}
           onChange={(e) => setName(e.target.value)}
@@ -4837,7 +4837,7 @@ function MenuLibraryManagement({ orgId, masterProtocols, phaseMenus, setPhaseMen
           className="w-full py-2.5 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 disabled:bg-slate-300 flex items-center justify-center gap-2"
         >
           {saving && <Loader2 size={14} className="animate-spin" />}
-          {saving ? "保存中..." : "メニューを追加する"}
+          {saving ? "保存中..." : "追加する"}
         </button>
       </div>
     </div>
@@ -4848,7 +4848,7 @@ function MenuLibraryManagement({ orgId, masterProtocols, phaseMenus, setPhaseMen
 function PhaseMenuCatalog({ menus, protocolId, phaseNumber }) {
   const relevant = menus.filter((m) => m.protocolId === protocolId && m.phaseNumber === phaseNumber);
   if (relevant.length === 0) {
-    return <p className="text-sm text-slate-400">この PHASE のメニューは、まだありません。</p>;
+    return <p className="text-sm text-slate-400">この PHASE の補助トレーニングは、まだありません。</p>;
   }
   return (
     <div className="space-y-3">
@@ -6444,7 +6444,7 @@ function InjuryStartCard({ player, protocols, setCoachPlayers }) {
 const DETAIL_TABS = [
   { key: "report", label: "日報" },
   { key: "gate", label: "GATE" },
-  { key: "menu", label: "メニュー" },
+  { key: "menu", label: "補助トレ" },
   { key: "record", label: "記録" },
   { key: "chat", label: "チャット" },
 ];
@@ -6775,7 +6775,7 @@ function PlayerDetailPanel({
 
           <div className="bg-white rounded-xl border border-slate-200 p-5">
             <h4 className="text-sm font-bold text-slate-700 mb-3 flex items-center gap-1.5">
-              <Dumbbell size={16} className="text-blue-600" /> いまの PHASE のメニュー
+              <Dumbbell size={16} className="text-blue-600" /> いまの PHASE の補助トレーニング
             </h4>
             <PhaseMenuCatalog menus={phaseMenus} protocolId={player.protocolId} phaseNumber={player.currentPhase} />
           </div>
@@ -7027,6 +7027,8 @@ function SimpleTrendChart({ reports, limit = 14 }) {
 //   ・「実施後〜翌日に症状増悪なし」は翌日の日報から自動で見る
 //   ・フェーズは自動で進めない。条件がそろったら人が確認して進める
 // ============================================================
+// 選手の声（2026-12-22）：補助トレーニングを全部やらないと進めないと思われていた。入力に関係なく同じ文を出す
+const GATE_ONLY_TEXT = "進む条件は GATE だけです。補助トレーニングを全部やり終えていなくても進めます。";
 function isNextDayItem(text) {
   return text.includes("実施後") && text.includes("翌日");
 }
@@ -7130,7 +7132,7 @@ function ConsultationRequestCard({ orgId, player, setMyPlayer }) {
 
 // 選手ホームの一番上：今日やること（日報がまだなら送る／済みなら済みと分かる）と、連続記録
 const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
-function TodayCard({ player, onReport, onMenu }) {
+function TodayCard({ player, onReport, onMenu, onGate }) {
   const done = reportedToday(player);
   const streak = reportStreak(player.reports);
   const now = new Date();
@@ -7154,10 +7156,19 @@ function TodayCard({ player, onReport, onMenu }) {
           <Send size={18} /> 今日の日報を送る
         </button>
       )}
-      {onMenu && (
-        <button onClick={onMenu} className="mt-3 w-full py-2.5 rounded-xl border border-slate-600 text-sm text-slate-200 flex items-center justify-center gap-1">
-          今日のメニュー <ArrowRight size={14} />
-        </button>
+      {(onGate || onMenu) && (
+        <div className="mt-3 flex gap-2">
+          {onGate && (
+            <button onClick={onGate} className="flex-1 py-2.5 rounded-xl bg-blue-600 text-sm font-bold text-white">
+              PHASE を進める
+            </button>
+          )}
+          {onMenu && (
+            <button onClick={onMenu} className="flex-1 py-2.5 rounded-xl border border-slate-600 text-sm text-slate-200">
+              補助トレーニング
+            </button>
+          )}
+        </div>
       )}
     </div>
   );
@@ -7222,7 +7233,7 @@ function WeeklyReview({ player }) {
   const rows = [
     { label: "記録した日", c: fmt(cur.reportDays, "日"), p: fmt(prev.reportDays, "日") },
     // メニューのない選手（怪我をしていない人）には出さない
-    player.protocolId ? { label: "メニューの「やった」", c: fmt(cur.doneCount, "回"), p: fmt(prev.doneCount, "回") } : null,
+    player.protocolId ? { label: "補助トレの「やった」", c: fmt(cur.doneCount, "回"), p: fmt(prev.doneCount, "回") } : null,
     has("badDays") ? { label: "体調「悪い」の日", c: fmt(cur.badDays, "日"), p: fmt(prev.badDays, "日") } : null,
     has("sleepHours") ? { label: "睡眠時間の平均", c: fmt(cur.sleepHours, "時間"), p: fmt(prev.sleepHours, "時間") } : null,
     has("load") ? { label: "練習の負荷の合計", c: fmt(cur.load), p: fmt(prev.load) } : null,
@@ -7540,8 +7551,9 @@ function GatePanel({
   return (
     <div className="bg-white rounded-xl border border-slate-200 p-5">
       <h4 className="text-sm font-bold text-slate-700 mb-1">
-        PHASE {phase} の GATE（{satisfied}/{items.length}）
+        {viewerRole === "self" && !isLastPhase ? `PHASE ${phase + 1} に進む条件：GATE` : `PHASE ${phase} の GATE`}（{satisfied}/{items.length}）
       </h4>
+      {viewerRole === "self" && !isLastPhase && <p className="text-xs text-slate-500 mb-3">{GATE_ONLY_TEXT}</p>}
 
       {loading && <p className="text-xs text-slate-400">読み込み中...</p>}
       {error && <p className="text-xs text-red-500 mb-2">{error}</p>}
@@ -8700,7 +8712,7 @@ function PlayerRegisterForm({ orgId, masterProtocols, setPlayerDirectory, setMyP
 // ------------------------------------------------------------------
 const PLAYER_TAB_DEFS = [
   { key: "home", label: "ホーム", icon: Home },
-  { key: "menu", label: "メニュー", icon: Dumbbell },
+  { key: "menu", label: "補助トレ", icon: Dumbbell },
   { key: "report", label: "日報", icon: Send },
   { key: "chat", label: "連絡・面談", icon: MessageCircle }, // チャットと、面談の申し込み
   { key: "guide", label: "使い方", icon: BookOpen },
@@ -8854,14 +8866,15 @@ function UsageGuideTab({ onGoTab, protocol, onReachEnd }) {
       >
         <p>ホームには、いまの PHASE の条件（GATE）が並びます。できた項目は「できた」を押して記録します。</p>
         <p>全部そろったら、自分で「次のPHASEへ進む」を押します。自動では進みません。</p>
+        <p>{GATE_ONLY_TEXT}</p>
       </GuideCard>
 
       <GuideCard
         n={++no}
-        title="今日のメニューを見る"
+        title="補助トレーニングを見る"
         tab="menu"
         onGo={() => onGoTab("menu")}
-        goLabel="メニューを見る"
+        goLabel="補助トレーニングを見る"
         art={
           <div className="space-y-1.5" aria-hidden="true">
             {["Heel Dig ISO", "Double-leg Hip Lift"].map((m) => (
@@ -8907,7 +8920,7 @@ function UsageGuideTab({ onGoTab, protocol, onReachEnd }) {
           }
         >
           <p>{rule.text}</p>
-          <p>PHASE {rule.fromPhase} 以降、メニューの一番上に緑の枠でいつも表示されます。種目ごとの「ステップ」が、負荷を上げていく段階です。</p>
+          <p>PHASE {rule.fromPhase} 以降、「補助トレ」の一番上に緑の枠でいつも表示されます。種目ごとの「ステップ」が、負荷を上げていく段階です。</p>
         </GuideCard>
       )}
 
@@ -9743,8 +9756,8 @@ function DailyRecordForm({ orgId, player, protocol, mode = "self", onSaved, onSo
             value={honne}
             onChange={(e) => setHonne(e.target.value)}
             rows={2}
-            placeholder={isSelf ? "本音（なくても送れます）" : "メモ"}
-            aria-label="本音"
+            placeholder={isSelf ? "練習日誌：やったこと・感じたこと（なくても送れます）" : "メモ"}
+            aria-label="練習日誌"
             className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
           <div className="flex flex-wrap gap-1.5 mt-2" data-testid="stamps">
@@ -10050,9 +10063,16 @@ function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, 
 
       {tab === "home" && (
         <>
-          <TodayCard player={player} onReport={() => changeTab("report")} onMenu={hasProtocol ? () => changeTab("menu") : null} />
-
-          <WeeklyReview player={player} />
+          <TodayCard
+            player={player}
+            onReport={() => changeTab("report")}
+            onMenu={hasProtocol ? () => changeTab("menu") : null}
+            onGate={
+              hasProtocol && !player.completedAt
+                ? () => document.getElementById("gate-panel")?.scrollIntoView({ behavior: "smooth", block: "start" })
+                : null
+            }
+          />
 
           {bookedNotice && (
             <div className="bg-green-50 border border-green-200 rounded-2xl p-4 flex items-start gap-2">
@@ -10109,6 +10129,24 @@ function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, 
             </p>
           </div>
 
+          <div id="gate-panel" className="scroll-mt-24">
+            <GatePanel
+              orgId={orgId}
+              player={player}
+              protocol={protocol}
+              phaseInfo={phaseInfo}
+              viewerRole="self"
+              onAdvance={(role, nm) => advanceOwnPhase(role, nm)}
+              onComplete={completeOwn}
+              ackText={
+                // このプロトコルに「続ける種目」の設定があり、次の PHASE がその対象になるとき：確かめてから進む
+                protocol?.continueRule && player.currentPhase + 1 >= protocol.continueRule.fromPhase
+                  ? protocol.continueRule.ack
+                  : null
+              }
+            />
+          </div>
+
           {continueRule && (
             <button
               onClick={() => changeTab("menu")}
@@ -10119,28 +10157,14 @@ function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, 
               </p>
               <p className="text-xs text-emerald-800/90 leading-relaxed mt-1">{continueRule.text}</p>
               <p className="text-xs font-bold text-emerald-700 mt-2 flex items-center gap-1">
-                メニューで種目と負荷のステップを見る <ArrowRight size={13} />
+                補助トレーニングで種目と負荷のステップを見る <ArrowRight size={13} />
               </p>
             </button>
           )}
-
-          <GatePanel
-            orgId={orgId}
-            player={player}
-            protocol={protocol}
-            phaseInfo={phaseInfo}
-            viewerRole="self"
-            onAdvance={(role, nm) => advanceOwnPhase(role, nm)}
-            onComplete={completeOwn}
-            ackText={
-              // このプロトコルに「続ける種目」の設定があり、次の PHASE がその対象になるとき：確かめてから進む
-              protocol?.continueRule && player.currentPhase + 1 >= protocol.continueRule.fromPhase
-                ? protocol.continueRule.ack
-                : null
-            }
-          />
           </>
           )}
+
+          <WeeklyReview player={player} />
 
           {(hasProtocol || bookedSlot || availableSlots.length > 0) && (
           <div id="meeting-booking" className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm scroll-mt-24">
@@ -10238,7 +10262,7 @@ function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, 
           {phaseMenus.some((m) => m.protocolId === player.protocolId && m.phaseNumber === player.currentPhase) && (
             <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
               <p className="text-sm font-bold text-slate-700 mb-3 flex items-center gap-1.5">
-                <Dumbbell size={16} className="text-blue-600" /> いまの PHASE のメニュー
+                <Dumbbell size={16} className="text-blue-600" /> いまの PHASE の補助トレーニング
               </p>
               <PhaseMenuCatalog menus={phaseMenus} protocolId={player.protocolId} phaseNumber={player.currentPhase} />
             </div>
@@ -11326,7 +11350,7 @@ function buildExports(players, protocols, anonymous) {
     reports: {
       file: "日報.csv",
       // v15.40：毎日のコンディションの列を後ろに足した（前の列の並びは変えない）
-      header: ["選手", "日付", "痛み", "疲労度", "睡眠の質", "気分", "恐怖心", "抜ける接地", "RPE", "本音",
+      header: ["選手", "日付", "痛み", "疲労度", "睡眠の質", "気分", "恐怖心", "抜ける接地", "RPE", "練習日誌",
         "体調", "睡眠時間", "練習時間（分）", "きつさ（0〜10）", "負荷", "痛みの部位", "スタンプ", "入力"],
       rows: players.flatMap((p, i) =>
         p.reports.map((r) => [nameOf(p, i), r.date || "", r.vas ?? "", r.fatigue ?? "", r.sleepQuality ?? "", r.mental ?? "", r.fear ?? "", r.slippingContact == null ? "" : r.slippingContact ? "あり" : "なし", r.rpe ?? "", anonymous ? "" : r.honne || "",
@@ -11695,7 +11719,7 @@ function FaqEditor({ protocol, onSave }) {
   return (
     <div className="mt-2 rounded-lg bg-slate-50/60 border border-slate-100 p-3">
       <button onClick={() => setOpen(false)} className="w-full flex items-center justify-between text-xs font-bold text-slate-600 mb-2">
-        よくある質問（選手のメニューに出ます）
+        よくある質問（選手の「補助トレ」に出ます）
         <ChevronUp size={16} />
       </button>
       <ul className="space-y-1.5 mb-2">
@@ -12074,7 +12098,7 @@ function ReportThread({ player, viewer, focusReportId = null, focusAt = null }) 
     <div className={staff ? "mt-3" : "bg-white rounded-2xl border border-slate-200 p-5 shadow-sm"}>
       <div className="flex items-center justify-between gap-2 mb-2">
         <p className={`font-bold text-slate-700 flex items-center gap-1.5 ${staff ? "text-xs" : "text-sm"}`}>
-          <MessageCircle size={staff ? 14 : 16} className="text-blue-600" /> {staff ? "本音とコメント" : "これまでの日報"}
+          <MessageCircle size={staff ? 14 : 16} className="text-blue-600" /> {staff ? "練習日誌とコメント" : "これまでの日報"}
         </p>
       </div>
       {error && <p className="text-xs text-red-500 mb-2">{error}</p>}
@@ -12088,7 +12112,7 @@ function ReportThread({ player, viewer, focusReportId = null, focusAt = null }) 
             {!staff && <ReportSummaryLine r={r} />}
             {staff || (r.honne || "").trim() ? (
               <p className={`text-sm whitespace-pre-wrap leading-relaxed mt-0.5 ${(r.honne || "").trim() ? "text-slate-800" : "text-slate-400"}`}>
-                {(r.honne || "").trim() || "本音の記入なし"}
+                {(r.honne || "").trim() || "練習日誌の記入なし"}
               </p>
             ) : null}
             {reactionsReady && (
@@ -12321,7 +12345,7 @@ function AthleteMetricsCard({ player, onSaved }) {
         <Scale size={16} className="text-blue-600" /> 基準値（%BW・走速度%の換算に使用）
       </p>
       <p className="text-[11px] text-slate-400 mb-3">
-        メニューの「+10%BW」「@82%」を、実際の重さ・タイムに換算します。
+        補助トレーニングの「+10%BW」「@82%」を、実際の重さ・タイムに換算します。
       </p>
       <div className="grid grid-cols-3 gap-2">
         <div>
@@ -13075,7 +13099,7 @@ async function sb_deleteSelection(playerId, itemId) {
 // ============================================================
 // 累積メニュー
 //   「PHASEが進んでも前PHASEのTrainingを終了するわけではない」
-//   今日のメニュー = intro_phase <= 現在PHASE かつ 未終了 の和集合
+//   補助トレーニング = intro_phase <= 現在PHASE かつ 未終了 の和集合
 // ============================================================
 // ------------------------------------------------------------------
 // 「続ける種目」の案内（プロトコルごとの設定）
@@ -13295,7 +13319,7 @@ function CumulativeMenuPanel({ player, protocol, readOnly, onChanged }) {
     }
   };
   const stepsOf = (exId) => steps.filter((s) => s.exercise_id === exId);
-  // v15.39：今日のメニューのうち、まだ「やった」を付けていない種目をまとめて記録する
+  // v15.39：補助トレーニングのうち、まだ「やった」を付けていない種目をまとめて記録する
   const [allBusy, setAllBusy] = useState(false);
   const markAllDone = async (ids) => {
     const rest = ids.filter((id) => !doneToday(id));
@@ -13346,7 +13370,7 @@ function CumulativeMenuPanel({ player, protocol, readOnly, onChanged }) {
   if (loading) {
     return (
       <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex items-center gap-2 text-slate-400 text-sm">
-        <Loader2 size={16} className="animate-spin" /> メニューを読み込み中...
+        <Loader2 size={16} className="animate-spin" /> 補助トレーニングを読み込み中...
       </div>
     );
   }
@@ -13369,7 +13393,7 @@ function CumulativeMenuPanel({ player, protocol, readOnly, onChanged }) {
               PHASE {e.intro_phase} 導入
               {e.continues ? "・以降も継続" : ""}
               {e.prescription ? `・${e.prescription}` : ""}
-              {!e.is_gate_exercise ? "・GATE種目外" : ""}
+              {!readOnly && !e.is_gate_exercise ? "・GATE種目外" : ""}
             </p>
           </div>
           {readOnly ? (
@@ -13484,7 +13508,7 @@ function CumulativeMenuPanel({ player, protocol, readOnly, onChanged }) {
             onClick={() => saveProgress(e.id, { terminated: !prog?.terminated })}
             className="text-[10px] text-slate-400 hover:text-red-500 underline mt-1.5"
           >
-            {prog?.terminated ? "メニューに戻す" : "この種目を終了する"}
+            {prog?.terminated ? "種目を戻す" : "この種目を終了する"}
           </button>
         )}
       </div>
@@ -13495,10 +13519,10 @@ function CumulativeMenuPanel({ player, protocol, readOnly, onChanged }) {
     <div className="space-y-4">
       <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
         <p className="text-sm font-bold text-slate-700 mb-1 flex items-center gap-1.5">
-          <Dumbbell size={16} className="text-blue-600" /> 今日のメニュー（PHASE {player.currentPhase}時点）
+          <Dumbbell size={16} className="text-blue-600" /> 補助トレーニング（PHASE {player.currentPhase}時点）
         </p>
-        <p className="text-[11px] text-slate-400 mb-3">
-          前の PHASE の種目も続けます。
+        <p className="text-xs text-slate-500 mb-3">
+          前の PHASE の種目も続けます。PHASE を進める条件は GATE だけです。
         </p>
         <MenuByCategory
           exercises={current}
@@ -13509,7 +13533,7 @@ function CumulativeMenuPanel({ player, protocol, readOnly, onChanged }) {
         {readOnly && current.length > 1 && (
           current.every((e) => doneToday(e.id)) ? (
             <p className="mt-3 text-sm font-bold text-emerald-700 flex items-center justify-center gap-1.5" data-testid="all-done">
-              <CheckCircle2 size={16} /> 今日の分はすべて記録しました
+              <CheckCircle2 size={16} /> 今日はすべての種目を記録しました
             </p>
           ) : (
             <button
@@ -13517,7 +13541,7 @@ function CumulativeMenuPanel({ player, protocol, readOnly, onChanged }) {
               disabled={allBusy}
               className="mt-3 w-full py-3 rounded-xl bg-emerald-600 text-white text-sm font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
             >
-              <CheckCircle2 size={16} /> 今日の分を全部やった
+              <CheckCircle2 size={16} /> 全種目をまとめて「やった」にする
             </button>
           )
         )}
