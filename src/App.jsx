@@ -373,7 +373,7 @@ function errText(err) {
 
 // 画面右上に表示するビルド識別子。
 // デプロイが反映されているかを一目で確認するためのもの。
-const APP_BUILD = "v15.59";
+const APP_BUILD = "v15.60";
 // 種目の動画の「共通の動画」を書き換えられる組織（v51。ほかの組織の指導者が登録した動画は、その組織にだけ出る）
 const VIDEO_MASTER_ORG = "keiotf";
 
@@ -719,6 +719,8 @@ function normalizePhaseHistoryEntry(row) {
     phaseNumber: row.phase_number,
     enteredAt: row.entered_at,
     leftAt: row.left_at,
+    // どの怪我の記録か（v47。列がない DB では null）
+    injuryId: row.injury_id ?? null,
   };
 }
 function normalizeMenu(row) {
@@ -1252,6 +1254,66 @@ function computeAvgRecoveryFromPlayers(players, player, protocol) {
     avgDays: Math.round((days.reduce((a, b) => a + b, 0) / days.length) * 10) / 10,
     sampleSize: days.length,
   };
+}
+// 怪我（プロトコル）ごと・重症度ごとの復帰日数（v15.60）。数え方は returnDaysOf と同じ。
+//   重症度は、BAMIC は数字（0〜4）、JISS は度（I型は度がないので「I型」）でまとめ、その中を細かい分類で分ける。
+//   怪我をし直した選手の前の怪我（injuries の行）も1件として数える。デモの選手は数えない。
+function severityOf({ bamicGrade, jissGrade }, scheme) {
+  if (scheme === "hamstring" && bamicGrade) {
+    const g = String(bamicGrade);
+    return { key: g[0], label: `グレード${g[0]}`, subKey: g, sub: g };
+  }
+  if (scheme === "jiss" && jissGrade) {
+    const [type, degree] = String(jissGrade).split("-");
+    const sub = JISS_LABELS[jissGrade] ?? jissGrade;
+    if (degree) return { key: degree, label: `${degree}度`, subKey: jissGrade, sub };
+    return { key: type === "I" ? "0" : `9${type}`, label: sub, subKey: jissGrade, sub };
+  }
+  return { key: "99", label: "分類なし", subKey: "", sub: "分類なし" };
+}
+function daysSummary(days) {
+  return {
+    n: days.length,
+    avg: Math.round((days.reduce((a, b) => a + b, 0) / days.length) * 10) / 10,
+    min: Math.min(...days),
+    max: Math.max(...days),
+  };
+}
+function returnDaysByInjury(players, protocols, injuries) {
+  const episodes = players.filter((p) => !p.isDemo).flatMap((p) => {
+    const cur = p.currentInjuryId;
+    const past = (cur === null ? [] : injuries || [])
+      .filter((i) => i.player_id === p.id && i.id !== cur)
+      .map((i) => ({
+        protocolId: i.protocol_id,
+        injuryDate: i.injury_date,
+        reinjuryDate: i.reinjury_date,
+        bamicGrade: i.bamic_grade,
+        jissGrade: i.jiss_grade,
+        phaseHistory: p.phaseHistory.filter((h) => h.injuryId === i.id),
+      }));
+    const now = { ...p, phaseHistory: p.phaseHistory.filter((h) => cur === null || h.injuryId === null || h.injuryId === cur) };
+    return [now, ...past];
+  });
+  return protocols
+    .map((protocol) => {
+      const rows = episodes
+        .filter((e) => e.protocolId === protocol.id)
+        .map((e) => ({ days: returnDaysOf(e, protocol), sev: severityOf(e, protocol.classificationScheme) }))
+        .filter((e) => e.days !== null);
+      if (rows.length === 0) return null;
+      const group = (list, keyOf, labelOf) =>
+        [...new Set(list.map(keyOf))].sort().map((key) => {
+          const items = list.filter((x) => keyOf(x) === key);
+          return { key, label: labelOf(items[0]), items, ...daysSummary(items.map((x) => x.days)) };
+        });
+      const grades = group(rows, (x) => x.sev.key, (x) => x.sev.label).map((g) => ({
+        ...g,
+        subs: group(g.items, (x) => x.sev.subKey, (x) => x.sev.sub),
+      }));
+      return { protocol, grades, ...daysSummary(rows.map((x) => x.days)) };
+    })
+    .filter(Boolean);
 }
 // 要件②：選手自身のフェーズ滞在履歴から、各Phaseに何日いたか（現在進行中のPhaseは今日まで）を算出
 function computeOwnPhaseDurations(phaseHistory) {
@@ -3913,6 +3975,7 @@ function CoachDashboard({
           <ConditionSettingsCard orgId={orgId} />
           {isYouth && <YouthGuideButton onClick={() => setYouthGuideOpen(true)} />}
           {isYouth && <NutritionVideosSetting orgId={orgId} />}
+          {!coachLoading && <ReturnDaysByInjuryCard orgId={orgId} players={coachPlayers} protocols={masterProtocols} />}
           <ExportCard players={coachPlayers} protocols={masterProtocols} loading={coachLoading} />
           <CoachSettings orgId={orgId} />
           {/* 免責文は「その他」の一番下に、常に同じ文面で出す */}
@@ -11406,6 +11469,79 @@ function ExportCard({ players, protocols, loading }) {
           </button>
         ))}
       </div>
+    </div>
+  );
+}
+
+// 指導者「その他」：怪我・重症度ごとの復帰日数（v15.60）。復帰の記録がなければカードを出さない
+function ReturnDaysByInjuryCard({ orgId, players, protocols }) {
+  const [injuries, setInjuries] = useState([]);
+  useEffect(() => {
+    let active = true;
+    sbSelect(
+      "injuries",
+      `?org_id=eq.${encodeURIComponent(orgId)}&select=id,player_id,protocol_id,injury_date,reinjury_date,bamic_grade,jiss_grade`
+    )
+      .then((rows) => active && setInjuries(rows || []))
+      .catch(() => {}); // 前の怪我を読めないときは、いまの怪我だけで数える
+    return () => {
+      active = false;
+    };
+  }, [orgId]);
+  const groups = returnDaysByInjury(players, protocols, injuries);
+  if (groups.length === 0) return null;
+  const cells = (x) => (
+    <>
+      <td className="py-2 text-right whitespace-nowrap">{x.avg}日</td>
+      <td className="py-2 text-right whitespace-nowrap">{x.min === x.max ? "—" : `${x.min}〜${x.max}日`}</td>
+      <td className="py-2 text-right whitespace-nowrap">{x.n}件</td>
+    </>
+  );
+  return (
+    <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+      <p className="text-sm font-bold text-slate-700 mb-1 flex items-center gap-1.5">
+        <TrendingUp size={16} className="text-blue-600" /> 怪我・重症度ごとの復帰日数
+      </p>
+      <p className="text-xs text-slate-500">受傷（再受傷）から最後の PHASE に入るまでの日数です。</p>
+      {groups.map((g) => (
+        <table key={g.protocol.id} className="w-full text-sm mt-4" aria-label={`${g.protocol.name}の復帰日数`}>
+          <thead>
+            <tr className="text-xs text-slate-500 border-b border-slate-200">
+              <th className="py-1.5 text-left font-bold text-slate-700">{g.protocol.name}</th>
+              <th className="py-1.5 text-right font-normal">平均</th>
+              <th className="py-1.5 text-right font-normal">範囲</th>
+              <th className="py-1.5 text-right font-normal">件数</th>
+            </tr>
+          </thead>
+          <tbody>
+            {g.grades.map((s) => (
+              <React.Fragment key={s.key}>
+                <tr className="border-b border-slate-100 font-bold text-slate-800">
+                  <td className="py-2">
+                    {s.label}{" "}
+                    {s.subs.length === 1 && s.subs[0].label !== s.label && (
+                      <span className="font-normal text-slate-500 ml-0.5">{s.subs[0].label}</span>
+                    )}
+                  </td>
+                  {cells(s)}
+                </tr>
+                {s.subs.length > 1 &&
+                  s.subs.map((x) => (
+                    <tr key={x.key} className="border-b border-slate-100 text-slate-500">
+                      <td className="py-2 pl-4">{x.label}</td>
+                      {cells(x)}
+                    </tr>
+                  ))}
+              </React.Fragment>
+            ))}
+            <tr className="font-bold text-slate-800 bg-slate-50">
+              <td className="py-2">全体</td>
+              {cells(g)}
+            </tr>
+          </tbody>
+        </table>
+      ))}
+      <p className="text-xs text-slate-500 mt-3">3件未満の平均は参考値です。</p>
     </div>
   );
 }

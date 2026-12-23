@@ -235,8 +235,9 @@ function respond(st, url, method, body) {
     if (method === "PATCH" && json?.reinjury_date) st.reinjury = json.reinjury_date;
     if (method === "PATCH" && json && "moved_to_returned_at" in json) st.movedAt = json.moved_to_returned_at;
     if (method === "PATCH" && json && "is_demo" in json) st.isDemo = json.is_demo;
-    return [st.player(), ...(st.extraPlayers || [])];
+    return st.playerRows || [st.player(), ...(st.extraPlayers || [])];
   }
+  if (p === "/rest/v1/injuries" && method === "GET") return st.injuries || [];
   if (method !== "GET") return [Array.isArray(json) ? json[0] : json || {}];
   return [];
 }
@@ -1531,6 +1532,40 @@ try {
     let t = await text(c);
     ok(t.includes(`完全復帰：${dayStr(-10)}`) && t.includes("日付を直す"), "記録した日が出て、あとから直せる");
     ok(await noOverflow(c) && c.errs.length === 0, "横にはみ出さない・例外なし " + c.errs.join("|"));
+  });
+
+  await step("指導者：怪我・重症度ごとの復帰日数（v15.60）", async () => {
+    const st = makeState({ injuryDaysAgo: 60, phase: 10 });
+    const at = (d) => iso(new Date(now.getTime() + d * 86400000));
+    const base = st.player();
+    // days 日で最後の PHASE に入った選手
+    const mk = (id, days, extra = {}) => ({ ...base, id, name: `選手 ${id}`, current_injury_id: Number(id.slice(2)), injury_date: dayStr(-60),
+      phase_history: [{ id: Number(id.slice(2)) * 10, player_id: id, phase_number: 10, entered_at: at(-60 + days), left_at: null, injury_id: Number(id.slice(2)) }], ...extra });
+    st.playerRows = [
+      mk("p-1", 30, { bamic_grade: "1b" }), mk("p-2", 46, { bamic_grade: "1a" }), mk("p-3", 38, { bamic_grade: "1a" }), mk("p-4", 28, { bamic_grade: "0a" }),
+      mk("p-5", 5, { bamic_grade: "3c", is_demo: true }),
+      mk("p-6", 20, { protocol_id: "ad", bamic_grade: null, jiss_grade: "II-1" }), mk("p-7", 24, { protocol_id: "ad", bamic_grade: null, jiss_grade: "III-1" }),
+      // いまは別の怪我の途中。前の怪我（ハムストリング 2b・50日）も1件に数える
+      mk("p-8", 0, { protocol_id: "ad", bamic_grade: null, jiss_grade: "I", injury_date: dayStr(-3), current_phase: 1, phase_history: [
+        { id: 801, player_id: "p-8", phase_number: 10, entered_at: at(-50), left_at: at(-20), injury_id: 80 },
+        { id: 802, player_id: "p-8", phase_number: 1, entered_at: at(-3), left_at: null, injury_id: 8 }] }),
+    ];
+    st.injuries = [{ id: 80, player_id: "p-8", protocol_id: "hs", injury_date: dayStr(-100), reinjury_date: null, bamic_grade: "2b", jiss_grade: null }];
+    const c = await newPage(st);
+    await coachLogin(c);
+    await clickText(c, "その他", "nav button"); await sleep(900);
+    const rows = (name) => c.$$eval(`table[aria-label="${name}の復帰日数"] tr`, (a) => a.map((r) => [...r.children].map((x) => x.innerText.trim().replace(/\s+/g, " ")).join("|")));
+    const hs = await rows("ハムストリング肉離れ"), ad = await rows("短内転筋肉離れ");
+    ok(JSON.stringify(hs.slice(1)) === JSON.stringify(["グレード0 0a|28日|—|1件", "グレード1|38日|30〜46日|3件", "1a|42日|38〜46日|2件", "1b|30日|—|1件", "グレード2 2b|50日|—|1件", "全体|38.4日|28〜50日|5件"]),
+       "BAMIC の重症度ごとの平均・範囲・件数。デモは除き、前の怪我も数える " + JSON.stringify(hs));
+    ok(JSON.stringify(ad.slice(1)) === JSON.stringify(["1度|22日|20〜24日|2件", "II型 1度|20日|—|1件", "III型 1度|24日|—|1件", "全体|22日|20〜24日|2件"]),
+       "短内転筋は JISS の度ごと。途中の怪我は数えない " + JSON.stringify(ad));
+    if (process.env.SHOT_DIR) { const h = await c.evaluateHandle(() => document.querySelector('table[aria-label$="の復帰日数"]').parentElement); await h.screenshot({ path: process.env.SHOT_DIR + "/return-days.png" }); }
+    ok(await noOverflow(c) && c.errs.length === 0, "横にはみ出さない・例外なし " + c.errs.join("|"));
+    const c2 = await newPage(makeState({ phase: 3 }));
+    await coachLogin(c2);
+    await clickText(c2, "その他", "nav button"); await sleep(700);
+    ok(!(await text(c2)).includes("怪我・重症度ごとの復帰日数") && c2.errs.length === 0, "復帰の記録がなければカードを出さない");
   });
 
   await step("指導者：面談を追加する（2週間の面談のあとも必要なときに）", async () => {
