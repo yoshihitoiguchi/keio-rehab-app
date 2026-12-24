@@ -1518,8 +1518,6 @@ try {
     const pressSave = async () => { for (const e of await c.$$("button")) if ((await e.evaluate((n) => n.innerText.trim())) === "記録する") { await e.click(); break; } await sleep(400); };
     await inDetail("記録"); await sleep(800);
     await clickText(c, "完全復帰の日を入れる"); await sleep(300);
-    await setDate(dayStr(-25)); await pressSave();
-    ok((await text(c)).includes("PHASE 7 に入った日"), "いまの PHASE に入った日より前は選べない");
     await setDate(dayStr(-10)); await pressSave();
     ok((await text(c)).includes("完全復帰を記録しますか？"), "記録の前に確認が出る");
     await clickText(c, "記録する", '[role="dialog"] button'); await sleep(1500);
@@ -1566,6 +1564,34 @@ try {
     await coachLogin(c2);
     await clickText(c2, "その他", "nav button"); await sleep(700);
     ok(!(await text(c2)).includes("怪我・重症度ごとの復帰日数") && c2.errs.length === 0, "復帰の記録がなければカードを出さない");
+  });
+
+  await step("指導者：完全復帰の日は、アプリで PHASE を進めた日より前でも入れられる", async () => {
+    const st = makeState({ injuryDaysAgo: 60, phase: 10 });
+    const p9 = iso(new Date(now.getTime() - 12 * 86400000)), p10 = iso(new Date(now.getTime() - 5 * 86400000));
+    st.phaseHistory = [
+      { id: 91, player_id: "p-1", protocol_id: "hs", phase_number: 9, entered_at: p9, left_at: p10 },
+      { id: 92, player_id: "p-1", protocol_id: "hs", phase_number: 10, entered_at: p10, left_at: null },
+    ];
+    const c = await newPage(st);
+    await coachLogin(c);
+    for (const e of await c.$$("button")) { const tt = await e.evaluate((x) => x.innerText.trim()); const inNav = await e.evaluate((x) => !!x.closest("nav")); if (tt === "記録" && !inNav) { await e.evaluate((n) => n.scrollIntoView({ block: "center" })); await e.click(); break; } }
+    await sleep(800);
+    await clickText(c, "完全復帰の日を入れる"); await sleep(300);
+    await c.evaluate((v) => {
+      const i = document.querySelector('input[aria-label="完全復帰の日"]');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(i, v);
+      i.dispatchEvent(new Event("input", { bubbles: true }));
+    }, dayStr(-20));
+    for (const e of await c.$$("button")) if ((await e.evaluate((n) => n.innerText.trim())) === "記録する") { await e.click(); break; }
+    await sleep(400);
+    ok((await text(c)).includes("完全復帰を記録しますか？") && !(await text(c)).includes("選べません"), "PHASE 9・10 に入った日より前の日付でも、制限なく記録に進める");
+    await clickText(c, "記録する", '[role="dialog"] button'); await sleep(1500);
+    const pp = st.patches.find((x) => x.p === "/rest/v1/players" && x.b.completed_at)?.b;
+    ok(!!pp, "選んだ日で復帰が記録される");
+    ok(st.patches.some((x) => x.p === "/rest/v1/phase_history" && x.q.includes("92") && x.b.entered_at === pp?.completed_at), "PHASE 10 に入った日もその日にそろう（復帰の日数はこの日から）");
+    ok(st.patches.some((x) => x.p === "/rest/v1/phase_history" && x.q.includes("91") && x.b.left_at === p9), "PHASE 9 の終わりは入った日にそろえ、履歴が前後しない");
+    ok((await text(c)).includes(`完全復帰：${dayStr(-20)}`) && c.errs.length === 0, "記録した日が出る・例外なし " + c.errs.join("|"));
   });
 
   await step("指導者：面談を追加する（2週間の面談のあとも必要なときに）", async () => {
