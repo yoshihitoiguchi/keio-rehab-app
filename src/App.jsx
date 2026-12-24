@@ -373,7 +373,7 @@ function errText(err) {
 
 // 画面右上に表示するビルド識別子。
 // デプロイが反映されているかを一目で確認するためのもの。
-const APP_BUILD = "v15.60";
+const APP_BUILD = "v15.61";
 // 種目の動画の「共通の動画」を書き換えられる組織（v51。ほかの組織の指導者が登録した動画は、その組織にだけ出る）
 const VIDEO_MASTER_ORG = "keiotf";
 
@@ -10880,7 +10880,6 @@ function ReturnDateCard({ player, protocol, setCoachPlayers }) {
   // このカードで入れた最後の PHASE の行（入った日時が復帰の日時と同じ）。日付を直すときは一緒に動かす
   const lastEntry = [...history].reverse().find((h) => h.phaseNumber === last) || null;
   const linkedEntry = completed && lastEntry && lastEntry.enteredAt === player.completedAt ? lastEntry : null;
-  const openEntry = [...history].reverse().find((h) => !h.leftAt) || null;
 
   useEffect(() => {
     setOpen(false);
@@ -10893,35 +10892,12 @@ function ReturnDateCard({ player, protocol, setCoachPlayers }) {
     setOpen(true);
   };
 
-  // 選べるいちばん早い日（受傷日・再受傷日・いまの PHASE に入った日のうち遅いもの）
-  const earliest = () => {
-    const days = [];
-    if (player.injuryDate) days.push({ d: String(player.injuryDate).slice(0, 10), label: "受傷日" });
-    if (player.reinjuryDate) days.push({ d: String(player.reinjuryDate).slice(0, 10), label: "再受傷日" });
-    let ref = null;
-    if (linkedEntry) {
-      const idx = history.indexOf(linkedEntry);
-      ref = idx > 0 ? history[idx - 1] : null;
-    } else if (player.currentPhase >= last) {
-      ref = lastEntry;
-    } else {
-      ref = openEntry;
-    }
-    if (ref?.enteredAt) days.push({ d: toLocalDate(new Date(ref.enteredAt)), label: `PHASE ${ref.phaseNumber} に入った日` });
-    return days.sort((a, b) => b.d.localeCompare(a.d))[0] || null;
-  };
+  // 日付に制限は設けない（作者の指示 2026-12-24）。アプリ上でその日より後に PHASE を進めていても記録できる。
+  //   PHASE の履歴が前後しないよう、その日より後に入った PHASE の終わりは、その PHASE に入った日時にそろえる（0日とする）。
+  const leftAtFor = (entry, at) => (entry?.enteredAt && new Date(entry.enteredAt) > new Date(at) ? entry.enteredAt : at);
 
   const save = async () => {
     if (!date) return;
-    if (date > todayStr()) {
-      setError("今日より後の日付は選べません。");
-      return;
-    }
-    const min = earliest();
-    if (min && date < min.d) {
-      setError(`${min.label}（${min.d}）より前の日付は選べません。`);
-      return;
-    }
     const at = returnDateIso(date);
     const willEnterLast = !completed && player.currentPhase < last;
     const sure = await askConfirm(
@@ -10936,15 +10912,30 @@ function ReturnDateCard({ player, protocol, setCoachPlayers }) {
     if (!sure) return;
     setSaving(true);
     setError(null);
+    const patchHistory = (id, body) =>
+      sb(`phase_history?id=eq.${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        body: JSON.stringify(body),
+        prefer: "return=minimal",
+      });
     try {
       let historyNext = history;
       if (willEnterLast) {
         // いまの PHASE をその日で閉じ、最後の PHASE をその日から始める
-        await sb(`phase_history?player_id=eq.${encodeURIComponent(player.id)}&left_at=is.null`, {
-          method: "PATCH",
-          body: JSON.stringify({ left_at: at }),
-          prefer: "return=minimal",
-        });
+        const opens = history.filter((h) => !h.leftAt);
+        const closed = new Map();
+        for (const h of opens) {
+          const left = leftAtFor(h, at);
+          if (h.id != null) await patchHistory(h.id, { left_at: left });
+          closed.set(h, left);
+        }
+        if (opens.length === 0 || opens.some((h) => h.id == null)) {
+          await sb(`phase_history?player_id=eq.${encodeURIComponent(player.id)}&left_at=is.null`, {
+            method: "PATCH",
+            body: JSON.stringify({ left_at: at }),
+            prefer: "return=minimal",
+          });
+        }
         const [hist] = await sbInsert("phase_history", {
           player_id: player.id,
           protocol_id: player.protocolId,
@@ -10952,27 +10943,20 @@ function ReturnDateCard({ player, protocol, setCoachPlayers }) {
           entered_at: at,
         });
         historyNext = [
-          ...history.map((h) => (h.leftAt ? h : { ...h, leftAt: at })),
+          ...history.map((h) => (closed.has(h) ? { ...h, leftAt: closed.get(h) } : h)),
           ...(hist ? [normalizePhaseHistoryEntry(hist)] : []),
         ];
-      } else if (linkedEntry) {
-        // このカードで入れた最後の PHASE の始まり（と、その前の PHASE の終わり）も同じ日に動かす
-        const idx = history.indexOf(linkedEntry);
+      } else if (lastEntry && (linkedEntry || new Date(lastEntry.enteredAt) > new Date(at))) {
+        // 最後の PHASE に入った日も同じ日にする（このカードで入れた日を直すとき、またはその日より後に入っていたとき）。
+        // その前の PHASE の終わりも合わせる
+        const idx = history.indexOf(lastEntry);
         const prev = idx > 0 ? history[idx - 1] : null;
-        await sb(`phase_history?id=eq.${encodeURIComponent(linkedEntry.id)}`, {
-          method: "PATCH",
-          body: JSON.stringify({ entered_at: at }),
-          prefer: "return=minimal",
-        });
-        if (prev && prev.leftAt === linkedEntry.enteredAt) {
-          await sb(`phase_history?id=eq.${encodeURIComponent(prev.id)}`, {
-            method: "PATCH",
-            body: JSON.stringify({ left_at: at }),
-            prefer: "return=minimal",
-          });
-        }
+        const movePrev = prev && prev.leftAt && prev.leftAt === lastEntry.enteredAt;
+        const prevLeft = movePrev ? leftAtFor(prev, at) : null;
+        await patchHistory(lastEntry.id, { entered_at: at });
+        if (movePrev) await patchHistory(prev.id, { left_at: prevLeft });
         historyNext = history.map((h) =>
-          h === linkedEntry ? { ...h, enteredAt: at } : h === prev && prev.leftAt === linkedEntry.enteredAt ? { ...h, leftAt: at } : h
+          h === lastEntry ? { ...h, enteredAt: at } : movePrev && h === prev ? { ...h, leftAt: prevLeft } : h
         );
       }
       const count = protocol?.phases?.[last - 1]?.conditions?.length ?? 0;
@@ -11044,7 +11028,6 @@ function ReturnDateCard({ player, protocol, setCoachPlayers }) {
             <input
               type="date"
               value={date}
-              max={todayStr()}
               aria-label="完全復帰の日"
               onChange={(e) => setDate(e.target.value)}
               className="mt-1 w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
