@@ -373,7 +373,7 @@ function errText(err) {
 
 // 画面右上に表示するビルド識別子。
 // デプロイが反映されているかを一目で確認するためのもの。
-const APP_BUILD = "v15.62";
+const APP_BUILD = "v15.64";
 // 種目の動画の「共通の動画」を書き換えられる組織（v51。ほかの組織の指導者が登録した動画は、その組織にだけ出る）
 const VIDEO_MASTER_ORG = "keiotf";
 
@@ -388,6 +388,12 @@ const VIDEO_MASTER_ORG = "keiotf";
 const SESSION_DAYS = 30;
 const ORG_SESSION_KEY = "resprint.org";
 const PLAYER_SESSION_KEY = "resprint.player";
+// この端末で開いたときに、だれの画面から始めるか（v15.64）。"staff" なら指導者、なければ選手
+const LOGIN_KIND_KEY = "resprint.loginKind";
+const readLoginKind = () => (readDraft(LOGIN_KIND_KEY) === "staff" ? "staff" : "player");
+const writeLoginKind = (kind) => writeDraft(LOGIN_KIND_KEY, kind);
+// 名前の比べ方。空白・全角半角・大文字小文字の違いは無視する（DB の resprint_private.name_key と同じ）
+const nameKey = (name) => String(name ?? "").normalize("NFKC").replace(/\s/g, "").toLowerCase();
 
 function readSession(key) {
   try {
@@ -1458,7 +1464,10 @@ function RehabApp() {
     clearInviteFromUrl();
   }, []);
 
-  const [mode, setMode] = useState("player"); // 'player' | 'coach' | 'coach-login'
+  // 'player' | 'coach' | 'coach-login' | 'coach-restoring'（指導者の端末で、ログイン中かをサーバーに確かめている間）
+  const [mode, setMode] = useState(() => (readLoginKind() === "staff" ? "coach-restoring" : "player"));
+  const [staffMe, setStaffMe] = useState(null); // ログイン中の指導者 { id, name, role }
+  const [restoreFailed, setRestoreFailed] = useState(false);
   const [coachAuthed, setCoachAuthed] = useState(false);
 
   const [masterProtocols, setMasterProtocols] = useState([]);
@@ -1636,16 +1645,52 @@ function RehabApp() {
 
   const handleSwitchMode = (target) => {
     if (target === "coach" && !coachAuthed) {
-      setMode("coach-login");
+      setMode(readLoginKind() === "staff" ? "coach-restoring" : "coach-login");
       return;
     }
     setMode(target);
   };
 
-  const handleCoachAuthed = async () => {
+  const handleCoachAuthed = async (me) => {
+    setStaffMe(me);
+    setStaffRole(me.role);
     setCoachAuthed(true);
     setMode("coach");
     await loadCoachPlayers();
+  };
+
+  // 指導者の端末：開いたら、サーバーでログイン中かを確かめて、そのまま自分の役職の画面にする（v15.64）
+  useEffect(() => {
+    if (mode !== "coach-restoring" || !org || restoreFailed) return undefined;
+    let active = true;
+    sbRpc("staff_me", { p_org_id: org.id })
+      .then((me) => {
+        if (!active) return;
+        if (me?.id) handleCoachAuthed(me);
+        else {
+          writeLoginKind(null); // ログアウト済み・登録が消された・共通パスワードが変わった
+          setMode("coach-login");
+        }
+      })
+      .catch(() => active && setRestoreFailed(true)); // 通信できないだけなら、ログインの記憶は消さない
+    return () => {
+      active = false;
+    };
+  }, [mode, org?.id, restoreFailed]);
+
+  const handleStaffLogout = async () => {
+    disablePush(sbRpc, "coach").catch(() => {});
+    try {
+      await sbRpc("staff_logout", { p_org_id: org.id });
+    } catch (err) {
+      showMessage("ログアウトできませんでした", { body: errText(err) });
+      return;
+    }
+    writeLoginKind(null);
+    setStaffMe(null);
+    setCoachAuthed(false);
+    setCoachPlayers([]);
+    setMode("coach-login");
   };
 
   // 組織から抜ける。
@@ -1667,9 +1712,11 @@ function RehabApp() {
     }
     setOrg(null);
     writeSession(PLAYER_SESSION_KEY, null); // 端末に保存した選手ログインも消す
+    writeLoginKind(null);
     setMode("player");
+    setStaffMe(null);
+    setRestoreFailed(false);
     setCoachAuthed(false);
-    coachSecret = "";
     setCoachPlayers([]);
     setMyPlayer(null);
     setMasterProtocols([]);
@@ -1730,6 +1777,7 @@ function RehabApp() {
         invite={invite}
         onAuthed={(next) => {
           setInvite(null);
+          setMode(readLoginKind() === "staff" ? "coach-restoring" : "player"); // 引き継ぎコードで指導者として入ったとき
           setOrg(next);
         }}
         onEnterOrg={enterOrgAsAdmin}
@@ -1783,7 +1831,7 @@ function RehabApp() {
                   <button
                     onClick={() => handleSwitchMode("coach")}
                     className={`px-3 sm:px-4 min-h-[36px] py-1.5 rounded-full text-xs sm:text-sm font-medium whitespace-nowrap transition-colors ${
-                      mode === "coach" || mode === "coach-login"
+                      mode !== "player"
                         ? "bg-blue-600 text-white"
                         : "text-slate-300 hover:text-white"
                     }`}
@@ -1823,14 +1871,33 @@ function RehabApp() {
         )}
 
         {!loading && mode === "coach-login" && (
-          <PasswordGate orgId={org.id} onAuthed={handleCoachAuthed} onCancel={() => setMode("player")} />
+          <StaffLogin orgId={org.id} onAuthed={handleCoachAuthed} onCancel={() => setMode("player")} />
         )}
 
-        {!loading && mode === "coach" && coachAuthed && <StaffRoleBar adminOrgName={org.asAdmin ? org.name : null} />}
+        {!loading && mode === "coach-restoring" && (
+          <div className="max-w-sm mx-auto mt-24 px-4 text-center">
+            {restoreFailed ? (
+              <>
+                <p className="text-sm text-slate-600">通信できませんでした。電波のよいところで、もう一度お試しください。</p>
+                <button
+                  onClick={() => setRestoreFailed(false)}
+                  className="mt-4 w-full py-3 rounded-lg bg-blue-600 text-white font-bold text-sm"
+                >
+                  もう一度試す
+                </button>
+              </>
+            ) : (
+              <Loader2 className="animate-spin text-slate-400 mx-auto" size={24} />
+            )}
+          </div>
+        )}
+
+        {!loading && mode === "coach" && coachAuthed && <StaffRoleBar orgId={org.id} me={staffMe} adminOrgName={org.asAdmin ? org.name : null} />}
         {!loading && mode === "coach" && coachAuthed && (
           <CoachDashboard
             orgId={org.id}
             asAdmin={Boolean(org.asAdmin)}
+            onStaffLogout={handleStaffLogout}
             masterProtocols={masterProtocols}
             setMasterProtocols={setMasterProtocols}
             coachPlayers={coachPlayers}
@@ -3198,7 +3265,7 @@ function InstallGate({ orgId, player, onSkip }) {
             </GuideStep>
             <GuideStep n={3} title="ホーム画面のアイコンから開いて、貼り付ける">
               RE:SPRINT のアイコンを開き、<b>「貼り付けて入る」</b>を押します。
-              {player ? `${player.name} さんのまま、続きから使えます。` : "この組織にログインしたまま、続きから使えます。"}
+              ログインしたまま、続きから使えます。
             </GuideStep>
           </ol>
         ) : canInstall && !installed ? (
@@ -3307,6 +3374,7 @@ function OrgLogin({ onAuthed, invite, onGuardian, onEnterOrg }) {
         // 選手のログインも引き継ぐ（暗証番号の入れ直しは不要）
         writeSession(PLAYER_SESSION_KEY, { orgId: r.org.id, id: r.player.id, name: r.player.name });
       }
+      writeLoginKind(r.staff ? "staff" : null); // 指導者のログインも引き継ぐ（v60）
       setInviteText("");
       onAuthed({ id: r.org.id, name: r.org.name });
     } catch (err) {
@@ -3447,8 +3515,19 @@ function OrgLogin({ onAuthed, invite, onGuardian, onEnterOrg }) {
 }
 
 // 指導者モードの上部：いまの立場と、その変更
-function StaffRoleBar({ adminOrgName }) {
+function StaffRoleBar({ orgId, me, adminOrgName }) {
   const role = useStaffRole();
+  const changeRole = async (next) => {
+    const prev = role;
+    setStaffRole(next);
+    if (!me) return; // 管理者として入っているときは、この画面の中だけ
+    try {
+      await sbRpc("staff_set_role", { p_org_id: orgId, p_role: next });
+    } catch (err) {
+      setStaffRole(prev);
+      showMessage("立場を変更できませんでした", { body: errText(err) });
+    }
+  };
   return (
     <div className="bg-white border-b border-slate-200 print:hidden">
       <div className="max-w-6xl lg:max-w-none mx-auto px-3 sm:px-4 lg:px-6 py-1.5 flex items-center justify-end gap-2">
@@ -3458,10 +3537,15 @@ function StaffRoleBar({ adminOrgName }) {
             <span className="truncate">{adminOrgName}</span>
           </p>
         )}
+        {me && (
+          <p className="mr-auto min-w-0 text-sm font-bold text-slate-800 truncate" data-testid="staff-name">
+            {me.name}
+          </p>
+        )}
         <span className="text-xs text-slate-500 shrink-0">立場</span>
         <select
           value={role}
-          onChange={(e) => setStaffRole(e.target.value)}
+          onChange={(e) => changeRole(e.target.value)}
           aria-label="あなたの立場"
           className="border border-slate-300 rounded-lg px-2 py-1.5 text-sm font-bold text-slate-700 bg-white"
         >
@@ -3477,52 +3561,75 @@ function StaffRoleBar({ adminOrgName }) {
 }
 
 // ==================================================================
-// パスワードゲート（指導者モード・組織スコープ）
+// 専用ログイン（v15.64・v60）
+//   選手は名前と暗証番号、指導者は名前と自分のパスワード。一覧からは選ばない。
+//   覚えた端末では、次からアプリを開くだけで自分の画面になる。
 // ==================================================================
-// 指導者モードに入ったときのパスワード。メモリにだけ持つ（端末には保存しない。再読み込みで消える）
-let coachSecret = "";
+const LOGIN_INPUT =
+  "w-full border border-slate-300 rounded-lg px-3 py-2.5 mt-1 mb-4 text-base text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500";
 
-function PasswordGate({ orgId, onAuthed, onCancel }) {
-  // 照合はサーバーの中（coach_check）で行う。ハッシュはアプリからは読めない（v21）
-  const [phase, setPhase] = useState("checking"); // 'checking' | 'unset' | 'login'
-  const [pwInput, setPwInput] = useState("");
+function RememberCheck({ checked, onChange }) {
+  return (
+    <label className="flex items-start gap-2 mb-5 cursor-pointer">
+      <input
+        type="checkbox"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+        className="mt-0.5 w-4 h-4 accent-blue-600"
+      />
+      <span className="text-xs text-slate-600 leading-relaxed">
+        次から、開くだけで自分の画面にする
+        <span className="block text-slate-400">共用の端末ではチェックを外してください。</span>
+      </span>
+    </label>
+  );
+}
+
+function LoginSubmit({ busy, onClick, children }) {
+  return (
+    <button
+      onClick={onClick}
+      disabled={busy}
+      className="w-full py-3 rounded-lg bg-blue-600 text-white hover:bg-blue-700 text-sm font-bold disabled:bg-slate-300 flex items-center justify-center gap-2"
+    >
+      {busy && <Loader2 size={14} className="animate-spin" />}
+      {children}
+    </button>
+  );
+}
+
+function StaffLogin({ orgId, onAuthed, onCancel }) {
+  // これまで共通のパスワードで使っていた端末（立場を覚えている）では、登録の画面から始める
+  const [screen, setScreen] = useState(staffRoleValue ? "register" : "login"); // 'login' | 'register'
+  const [name, setName] = useState("");
+  const [password, setPassword] = useState("");
+  const [coachPassword, setCoachPassword] = useState("");
+  const [role, setRole] = useState(staffRoleValue);
+  const [remember, setRemember] = useState(true);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    let active = true;
-    setPhase("checking");
+  const change = (next) => {
+    setScreen(next);
+    setPassword("");
     setError(null);
-    sbRpc("coach_check", { p_org_id: orgId, p_password: "" })
-      .then((r) => active && setPhase(r?.set ? "login" : "unset"))
-      .catch((err) => {
-        if (!active) return;
-        setError(errText(err));
-        setPhase("login");
-      });
-    return () => {
-      active = false;
-    };
-  }, [orgId]);
+  };
+  const finish = (me) => {
+    if (remember) writeLoginKind("staff");
+    onAuthed({ id: me.id, name: me.name, role: me.role });
+  };
 
-  const handleLogin = async () => {
-    setError(null);
-    if (!pwInput) {
-      setError("パスワードを入力してください。");
+  const login = async () => {
+    if (!nameKey(name) || !password) {
+      setError("名前とパスワードを入力してください。");
       return;
     }
     setBusy(true);
+    setError(null);
     try {
-      const r = await sbRpc("coach_check", { p_org_id: orgId, p_password: pwInput });
-      if (r?.ok) {
-        coachSecret = pwInput;
-        setPwInput("");
-        setPhase("role"); // 続けて、自分の立場を選ぶ
-      } else if (r && !r.set) {
-        setPhase("unset");
-      } else {
-        setError("パスワードが違います。");
-      }
+      const me = await sbRpc("staff_login", { p_org_id: orgId, p_name: name, p_password: password });
+      if (me?.id) finish(me);
+      else setError("名前かパスワードが違います。まだ登録していない方は「はじめて使う方」へ進んでください。");
     } catch (err) {
       setError(errText(err));
     } finally {
@@ -3530,108 +3637,178 @@ function PasswordGate({ orgId, onAuthed, onCancel }) {
     }
   };
 
-  if (phase === "checking") {
-    return (
-      <div className="max-w-sm mx-auto mt-16 flex flex-col items-center gap-2 text-slate-400">
-        <Loader2 className="animate-spin" size={22} />
-        <p className="text-sm">確認中...</p>
-      </div>
-    );
-  }
+  const register = async () => {
+    if (!coachPassword || !nameKey(name)) {
+      setError("チームの指導者パスワードと、自分の名前を入力してください。");
+      return;
+    }
+    if (!role) {
+      setError("立場を選んでください。");
+      return;
+    }
+    if (password.length < 8) {
+      setError("自分のパスワードは8文字以上にしてください。");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const send = (replace) =>
+        sbRpc("staff_register", {
+          p_org_id: orgId,
+          p_coach_password: coachPassword,
+          p_name: name,
+          p_role: role,
+          p_password: password,
+          p_replace: replace,
+        });
+      let res = await send(false);
+      if (res?.exists) {
+        const yes = await askConfirm("同じ名前の指導者が登録されています", {
+          body: "本人なら、いま入力したパスワードに変更します。別の人なら、名前を変えて登録してください。",
+          okLabel: "本人なので変更する",
+        });
+        if (!yes) return;
+        res = await send(true);
+      }
+      if (res?.ok) finish(res);
+      else if (res?.reason === "unset") setError("指導者パスワードが未設定です。管理者に設定を依頼してください。");
+      else setError("チームの指導者パスワードが違います。");
+    } catch (err) {
+      setError(errText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
 
-  if (phase === "role") {
-    return (
-      <div className="max-w-sm mx-auto mt-16 bg-white rounded-2xl shadow-lg p-8 border border-slate-200">
-        <div className="flex flex-col items-center gap-3 mb-6">
-          <div className="w-14 h-14 rounded-full bg-blue-50 flex items-center justify-center">
-            <UserRound className="text-blue-600" size={26} />
-          </div>
-          <h2 className="text-lg font-bold text-slate-800">あなたの立場</h2>
-        </div>
-        <div className="grid grid-cols-2 gap-2">
-          {CHAT_STAFF_ROLES.map((o) => (
-            <button
-              key={o.value}
-              onClick={() => {
-                setStaffRole(o.value);
-                onAuthed();
-              }}
-              className={`min-h-[52px] rounded-xl border-2 text-sm font-bold ${
-                staffRoleValue === o.value ? "border-blue-600 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-700"
-              }`}
-            >
-              {o.label}
-            </button>
-          ))}
-        </div>
-      </div>
-    );
-  }
-
-  if (phase === "unset") {
-    return (
-      <div className="max-w-sm mx-auto mt-16 mx-4 sm:mx-auto bg-white rounded-2xl shadow-lg p-8 border border-slate-200">
-        <div className="flex flex-col items-center gap-3 mb-4">
-          <div className="w-14 h-14 rounded-full bg-amber-50 flex items-center justify-center">
-            <KeyRound className="text-amber-600" size={26} />
-          </div>
-          <h2 className="text-lg font-bold text-slate-800">指導者パスワードが未設定です</h2>
-          <p className="text-sm text-slate-500 text-center leading-relaxed">
-            この組織の指導者パスワードは、まだ設定されていません。
-            管理者に設定を依頼してください（管理者画面の組織一覧から設定できます）。
-          </p>
-        </div>
-        <button
-          onClick={onCancel}
-          className="w-full py-2.5 rounded-lg border border-slate-300 text-slate-600 hover:bg-slate-50 text-sm font-medium"
-        >
-          戻る
-        </button>
-      </div>
-    );
-  }
-
+  const isRegister = screen === "register";
+  const submit = isRegister ? register : login;
   return (
-    <div className="max-w-sm mx-auto mt-16 bg-white rounded-2xl shadow-lg p-8 border border-slate-200">
-      <div className="flex flex-col items-center gap-3 mb-6">
-        <div className="w-14 h-14 rounded-full bg-blue-50 flex items-center justify-center">
-          <Lock className="text-blue-600" size={26} />
-        </div>
-        <h2 className="text-lg font-bold text-slate-800">指導者モードへのログイン</h2>
-        <p className="text-sm text-slate-500 text-center">
-          選手の医療情報を含みます。パスワードを入力してください。
-        </p>
-      </div>
-      <input
-        type="password"
-        autoComplete="current-password"
-        value={pwInput}
-        onChange={(e) => setPwInput(e.target.value)}
-        onKeyDown={(e) => isEnterKey(e) && handleLogin()}
-        placeholder="パスワード"
-        className="w-full border border-slate-300 rounded-lg px-4 py-2.5 text-center tracking-widest focus:outline-none focus:ring-2 focus:ring-blue-500"
-        autoFocus
-      />
-      {error && <p className="text-red-500 text-sm mt-2 text-center">{error}</p>}
-      <div className="flex gap-2 mt-5">
-        <button
-          onClick={onCancel}
-          className="flex-1 py-2.5 rounded-lg border border-slate-300 text-slate-600 hover:bg-slate-50 text-sm font-medium"
-        >
-          戻る
+    <div className="max-w-md mx-auto px-4 py-8">
+      <div className="bg-white rounded-2xl border border-slate-200 p-6">
+        <h2 className="font-bold text-lg text-slate-800 mb-5">{isRegister ? "指導者の登録" : "指導者のログイン"}</h2>
+        {isRegister && (
+          <label className="block text-xs text-slate-500">
+            チームの指導者パスワード（登録のときだけ）
+            <input
+              type="password"
+              autoComplete="off"
+              value={coachPassword}
+              onChange={(e) => setCoachPassword(e.target.value)}
+              className={LOGIN_INPUT}
+              data-testid="staff-coach-password"
+            />
+          </label>
+        )}
+        <label className="block text-xs text-slate-500">
+          名前
+          <input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            autoComplete="username"
+            maxLength={50}
+            className={LOGIN_INPUT}
+            data-testid="staff-login-name"
+          />
+        </label>
+        {isRegister && (
+          <div className="mb-4">
+            <p className="text-xs text-slate-500 mb-1">あなたの立場</p>
+            <div className="grid grid-cols-2 gap-2">
+              {CHAT_STAFF_ROLES.map((o) => (
+                <button
+                  key={o.value}
+                  onClick={() => setRole(o.value)}
+                  aria-pressed={role === o.value}
+                  className={`min-h-[44px] rounded-lg border text-sm font-bold ${
+                    role === o.value ? "border-blue-600 bg-blue-50 text-blue-700" : "border-slate-300 bg-white text-slate-700"
+                  }`}
+                >
+                  {o.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        <label className="block text-xs text-slate-500">
+          {isRegister ? "自分のパスワードを決める（8文字以上）" : "自分のパスワード"}
+          <input
+            type="password"
+            autoComplete={isRegister ? "new-password" : "current-password"}
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            onKeyDown={(e) => isEnterKey(e) && !busy && submit()}
+            className={LOGIN_INPUT}
+            data-testid="staff-login-password"
+          />
+        </label>
+        <RememberCheck checked={remember} onChange={setRemember} />
+        {error && <p className="text-red-600 text-sm mb-3">{error}</p>}
+        <LoginSubmit busy={busy} onClick={submit}>
+          {isRegister ? "登録して始める" : "ログイン"}
+        </LoginSubmit>
+        <button onClick={() => change(isRegister ? "login" : "register")} className="w-full mt-3 min-h-[44px] text-sm text-blue-700 underline">
+          {isRegister ? "登録済みの方はこちら" : "はじめて使う方・パスワードを忘れた方"}
         </button>
-        <button
-          onClick={handleLogin}
-          disabled={busy}
-          className="flex-1 py-2.5 rounded-lg bg-blue-600 text-white hover:bg-blue-700 text-sm font-medium disabled:bg-slate-300 flex items-center justify-center gap-2"
-        >
-          {busy && <Loader2 size={14} className="animate-spin" />}
-          ログイン
+        <button onClick={onCancel} className="w-full min-h-[44px] text-sm text-slate-500 underline">
+          選手の画面に戻る
         </button>
       </div>
-      <p className="mt-4 text-[11px] text-slate-400 text-center leading-relaxed">
-        パスワードが分からない場合は、管理者に再設定を依頼してください。
-      </p>
+    </div>
+  );
+}
+
+// 指導者の「その他」：登録している指導者の一覧。離れた人の登録を消せる
+function StaffAccountsCard({ orgId, onLogout }) {
+  const [list, setList] = useState(null);
+  const [error, setError] = useState(null);
+  const load = () =>
+    sbRpc("staff_list", { p_org_id: orgId })
+      .then((rows) => setList(Array.isArray(rows) ? rows : []))
+      .catch((err) => setError(errText(err)));
+  useEffect(() => {
+    load();
+  }, [orgId]);
+  const remove = async (a) => {
+    const yes = await askConfirm(`${a.name} さんの登録を消しますか`, {
+      body: "この人は、指導者の画面に入れなくなります。",
+      okLabel: "消す",
+      danger: true,
+    });
+    if (!yes) return;
+    setError(null);
+    try {
+      await sbRpc("staff_remove", { p_org_id: orgId, p_id: a.id });
+      await load();
+    } catch (err) {
+      setError(errText(err));
+    }
+  };
+  if (!onLogout && !error && !list?.length) return null; // 管理者で、まだだれも登録していないとき
+  return (
+    <div className="max-w-md lg:max-w-none bg-white rounded-xl border border-slate-200 p-6" data-testid="staff-accounts">
+      <h3 className="font-bold text-slate-700 text-sm mb-2">指導者のログイン</h3>
+      <ul className="divide-y divide-slate-100">
+        {(list || []).map((a) => (
+          <li key={a.id} className="flex items-center gap-2 min-h-[44px] text-sm">
+            <span className="min-w-0 truncate text-slate-800">{a.name}</span>
+            <span className="shrink-0 text-xs text-slate-500">{CHAT_STAFF_ROLE_LABELS[a.role]}</span>
+            {a.me ? (
+              <span className="ml-auto shrink-0 text-xs text-slate-500">自分</span>
+            ) : (
+              <button onClick={() => remove(a)} className="ml-auto shrink-0 min-h-[36px] px-2 text-xs text-red-600 underline">
+                登録を消す
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+      {error && <p className="text-xs text-red-500 mt-2">{error}</p>}
+      {onLogout && (
+        <button onClick={onLogout} className="mt-3 w-full py-2.5 rounded-lg border border-slate-300 text-slate-700 text-sm font-medium">
+          ログアウト
+        </button>
+      )}
     </div>
   );
 }
@@ -3949,6 +4126,7 @@ function ChatPanel({ messages, myRole, title, onSend, roleOptions, hideHeader, p
 function CoachDashboard({
   orgId,
   asAdmin = false,
+  onStaffLogout,
   masterProtocols,
   setMasterProtocols,
   coachPlayers,
@@ -4071,6 +4249,7 @@ function CoachDashboard({
           {isYouth && <NutritionVideosSetting orgId={orgId} />}
           {!coachLoading && <ReturnDaysByInjuryCard orgId={orgId} players={coachPlayers} protocols={masterProtocols} />}
           <ExportCard players={coachPlayers} protocols={masterProtocols} loading={coachLoading} />
+          <StaffAccountsCard orgId={orgId} onLogout={asAdmin ? null : onStaffLogout} />
           <CoachSettings orgId={orgId} />
           {/* 免責文は「その他」の一番下に、常に同じ文面で出す */}
           <div className="space-y-5 lg:col-span-2">
@@ -4267,7 +4446,6 @@ function CoachSettings({ orgId }) {
         setError("現在のパスワードが違います。");
         return;
       }
-      coachSecret = next;
       setSuccess(true);
       setCurrent("");
       setNext("");
@@ -4282,8 +4460,9 @@ function CoachSettings({ orgId }) {
   return (
     <div className="max-w-md lg:max-w-none bg-white rounded-xl border border-slate-200 p-6">
       <h3 className="font-bold text-slate-700 text-sm mb-4 flex items-center gap-1.5">
-        <KeyRound size={16} className="text-blue-600" /> 指導者パスワードの変更
+        <KeyRound size={16} className="text-blue-600" /> チームの指導者パスワードの変更
       </h3>
+      <p className="text-xs text-slate-500 mb-3">変更すると、自分以外の指導者は登録し直しになります。</p>
       <label className="text-xs text-slate-500">現在のパスワード</label>
       <input
         type="password"
@@ -8384,8 +8563,8 @@ function PlayerMode({
 }
 
 function PlayerLogin({ orgId, masterProtocols, playerDirectory, setPlayerDirectory, setMyPlayer }) {
-  const [screen, setScreen] = useState("select");
-  const [selectedDir, setSelectedDir] = useState(null);
+  const [screen, setScreen] = useState("login"); // 'login' | 'register'
+  const [name, setName] = useState("");
   const [pin, setPin] = useState("");
   const [error, setError] = useState(null);
   const [checking, setChecking] = useState(false);
@@ -8438,39 +8617,26 @@ function PlayerLogin({ orgId, masterProtocols, playerDirectory, setPlayerDirecto
     setRestoring(false);
   };
 
-  const handleSelectName = (dir) => {
-    setSelectedDir(dir);
-    setScreen("pin");
-    setPin("");
-    setError(null);
-  };
-
-  const handlePinSubmit = async () => {
-    if (pin.length !== 4) {
-      setError("4桁の暗証番号を入力してください");
+  const handleLogin = async () => {
+    if (!nameKey(name) || pin.length !== 4) {
+      setError("名前と、4桁の暗証番号を入力してください。");
       return;
     }
     setChecking(true);
     setError(null);
     try {
-      const pinRows = await sbSelect(
-        "players",
-        `?id=eq.${encodeURIComponent(selectedDir.id)}&org_id=eq.${encodeURIComponent(orgId)}&select=pin`
-      );
-      if (!pinRows[0] || pinRows[0].pin !== pin) {
-        setError("暗証番号が違います");
-        setChecking(false);
+      // 照合はサーバーの中で行う（v60）
+      const me = await sbRpc("player_login", { p_org_id: orgId, p_name: name, p_pin: pin });
+      if (!me?.id) {
+        setError("名前か暗証番号が違います。名前は、登録したときのものを入れてください。分からないときは指導者に聞いてください。");
         return;
       }
-      const fullRows = await sbSelect(
+      const rows = await sbSelect(
         "players",
-        `?id=eq.${encodeURIComponent(selectedDir.id)}&org_id=eq.${encodeURIComponent(orgId)}&select=${PLAYER_FIELDS}${PLAYER_EMBED_ORDER}`
+        `?id=eq.${encodeURIComponent(me.id)}&org_id=eq.${encodeURIComponent(orgId)}&select=${PLAYER_FIELDS}${PLAYER_EMBED_ORDER}`
       );
-      writeSession(
-        PLAYER_SESSION_KEY,
-        remember ? { orgId, id: selectedDir.id, name: selectedDir.name } : null
-      );
-      setMyPlayer(normalizePlayer(fullRows[0]));
+      rememberPlayer(orgId, me, remember);
+      setMyPlayer(normalizePlayer(rows[0]));
     } catch (err) {
       setError(errText(err));
     } finally {
@@ -8519,101 +8685,61 @@ function PlayerLogin({ orgId, masterProtocols, playerDirectory, setPlayerDirecto
       <PlayerRegisterForm
         orgId={orgId}
         masterProtocols={masterProtocols}
+        playerDirectory={playerDirectory}
         setPlayerDirectory={setPlayerDirectory}
         setMyPlayer={setMyPlayer}
-        onCancel={() => setScreen("select")}
+        onCancel={() => setScreen("login")}
       />
     );
   }
 
-  if (screen === "pin") {
-    return (
-      <div className="max-w-sm mx-auto mt-16 bg-white rounded-2xl shadow-lg p-8 border border-slate-200">
-        <div className="flex flex-col items-center gap-3 mb-6">
-          <div className="w-14 h-14 rounded-full bg-blue-50 flex items-center justify-center">
-            <KeyRound className="text-blue-600" size={26} />
-          </div>
-          <h2 className="text-lg font-bold text-slate-800">{selectedDir.name} さん</h2>
-          <p className="text-sm text-slate-500 text-center">4桁の暗証番号を入力してください</p>
-        </div>
-        <input
-          type="password"
-          inputMode="numeric"
-          maxLength={4}
-          value={pin}
-          onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
-          onKeyDown={(e) => isEnterKey(e) && handlePinSubmit()}
-          placeholder="••••"
-          className="w-full border border-slate-300 rounded-lg px-4 py-2.5 text-center text-2xl tracking-[0.5em] focus:outline-none focus:ring-2 focus:ring-blue-500"
-          autoFocus
-        />
-        {error && <p className="text-red-500 text-sm mt-2 text-center">{error}</p>}
-        <label className="flex items-start gap-2 mt-4 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={remember}
-            onChange={(e) => setRemember(e.target.checked)}
-            className="mt-0.5 w-4 h-4 accent-blue-600"
-          />
-          <span className="text-xs text-slate-600 leading-relaxed">
-            この端末を自分の端末として記憶する
-            <span className="block text-slate-400">
-              次回から名前と暗証番号の入力を省きます。共用の端末ではチェックを外してください。
-            </span>
-          </span>
-        </label>
-        <div className="flex gap-2 mt-5">
-          <button
-            onClick={() => setScreen("select")}
-            className="flex-1 py-2.5 rounded-lg border border-slate-300 text-slate-600 hover:bg-slate-50 text-sm font-medium"
-          >
-            戻る
-          </button>
-          <button
-            onClick={handlePinSubmit}
-            disabled={checking}
-            className="flex-1 py-2.5 rounded-lg bg-blue-600 text-white hover:bg-blue-700 text-sm font-medium disabled:bg-slate-300 flex items-center justify-center gap-2"
-          >
-            {checking && <Loader2 size={14} className="animate-spin" />}
-            ログイン
-          </button>
-        </div>
-      </div>
-    );
-  }
-
   return (
-    <div className="max-w-sm mx-auto mt-10 bg-white rounded-2xl shadow-lg p-8 border border-slate-200">
-      <div className="flex items-center gap-2 mb-1">
-        <UserRound className="text-blue-600" size={22} />
-        <h2 className="font-bold text-lg text-slate-800">あなたの名前を選んでください</h2>
+    <div className="max-w-md mx-auto px-4 py-8">
+      <div className="bg-white rounded-2xl border border-slate-200 p-6">
+        <h2 className="font-bold text-lg text-slate-800 mb-5">選手のログイン</h2>
+        <label className="block text-xs text-slate-500">
+          名前
+          <input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            autoComplete="username"
+            className={LOGIN_INPUT}
+            data-testid="player-login-name"
+          />
+        </label>
+        <label className="block text-xs text-slate-500">
+          暗証番号（数字4桁）
+          <input
+            type="password"
+            inputMode="numeric"
+            autoComplete="current-password"
+            maxLength={4}
+            value={pin}
+            onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
+            onKeyDown={(e) => isEnterKey(e) && !checking && handleLogin()}
+            className={`${LOGIN_INPUT} tracking-[0.4em]`}
+          />
+        </label>
+        <RememberCheck checked={remember} onChange={setRemember} />
+        {error && <p className="text-red-600 text-sm mb-3">{error}</p>}
+        <LoginSubmit busy={checking} onClick={handleLogin}>
+          ログイン
+        </LoginSubmit>
+        <button onClick={() => setScreen("register")} className="w-full mt-3 min-h-[44px] text-sm text-blue-700 underline">
+          はじめて使う方はこちら（新規登録）
+        </button>
       </div>
-      <p className="text-xs text-slate-400 mb-4">他の選手のデータは表示されません。</p>
-      <div className="space-y-2 max-h-72 overflow-y-auto">
-        {playerDirectory.map((d) => (
-          <button
-            key={d.id}
-            onClick={() => handleSelectName(d)}
-            className="w-full text-left px-4 py-3 rounded-lg border border-slate-200 hover:border-blue-400 hover:bg-blue-50 text-sm font-medium text-slate-700"
-          >
-            {d.name}
-          </button>
-        ))}
-        {playerDirectory.length === 0 && (
-          <p className="text-sm text-slate-400 text-center py-4">まだ選手が登録されていません。</p>
-        )}
-      </div>
-      <button
-        onClick={() => setScreen("register")}
-        className="w-full mt-5 py-2.5 rounded-lg bg-slate-800 text-white text-sm font-medium hover:bg-slate-700"
-      >
-        はじめて使う方はこちら（新規登録）
-      </button>
     </div>
   );
 }
 
-function PlayerRegisterForm({ orgId, masterProtocols, setPlayerDirectory, setMyPlayer, onCancel }) {
+// 選手のログインをこの端末に覚える（覚えないときは、前の人の記憶も消す）
+function rememberPlayer(orgId, player, remember) {
+  writeSession(PLAYER_SESSION_KEY, remember ? { orgId, id: player.id, name: player.name } : null);
+  if (remember) writeLoginKind("player");
+}
+
+function PlayerRegisterForm({ orgId, masterProtocols, playerDirectory, setPlayerDirectory, setMyPlayer, onCancel }) {
   const [name, setName] = useState("");
   // v15.40：怪我をしていない選手も登録できる（"none"＝怪我なし。プロトコルなしで登録）
   const [protocolId, setProtocolId] = useState("");
@@ -8640,9 +8766,14 @@ function PlayerRegisterForm({ orgId, masterProtocols, setPlayerDirectory, setMyP
     setJiss("");
   }, [protocolId]);
 
+  const [remember, setRemember] = useState(true);
   const noInjury = protocolId === "none";
   const handleRegister = async () => {
     if (!name.trim()) return;
+    if (playerDirectory.some((d) => nameKey(d.name) === nameKey(name))) {
+      setError("この名前はもう登録されています。本人なら「戻る」からログインしてください。別の人なら、名前に学年などを付けてください。");
+      return;
+    }
     if (!protocolId) {
       setError("怪我の有無を選んでください");
       return;
@@ -8693,6 +8824,7 @@ function PlayerRegisterForm({ orgId, masterProtocols, setPlayerDirectory, setMyP
         });
       }
       setPlayerDirectory((prev) => [...prev, { id: inserted.id, name: inserted.name }]);
+      rememberPlayer(orgId, inserted, remember);
       setMyPlayer(normalizePlayer({ ...inserted, reports: [], messages: [], treatments: [], phase_history: [] }));
     } catch (err) {
       setError(errText(err));
@@ -8839,6 +8971,7 @@ function PlayerRegisterForm({ orgId, masterProtocols, setPlayerDirectory, setMyP
           className="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm mt-1 mb-5 tracking-[0.4em] text-center focus:outline-none focus:ring-2 focus:ring-blue-500"
         />
 
+        <RememberCheck checked={remember} onChange={setRemember} />
         {error && <p className="text-xs text-red-500 mb-3">{error}</p>}
 
         <div className="flex gap-2">
@@ -11694,7 +11827,7 @@ function ExerciseVideo({ exercise, videoUrl, canEdit, onSaved }) {
       return;
     }
     try {
-      await sbRpc("exercise_video_set", { p_org_id: exercise.org_id, p_coach_password: coachSecret, p_name: exercise.name, p_url: value });
+      await sbRpc("exercise_video_set", { p_org_id: exercise.org_id, p_coach_password: "", p_name: exercise.name, p_url: value });
       onSaved?.(exercise.name, value || null);
     } catch (err) {
       showMessage("保存できませんでした", { body: errText(err) });

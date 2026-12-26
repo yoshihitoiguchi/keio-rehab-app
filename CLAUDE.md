@@ -333,6 +333,7 @@ GitHub Actions の **「本番DBに反映」**（`.github/workflows/db-apply.yml
 | v20_org_template | **適用済み（2026-09-28）** | 新しい組織に `default` のプロトコル・種目・段階・Phase別メニューを自動コピー。`phase_menus` の Phase 上限を 5→20 |
 | v45_phase_advance_notice | **未適用（2026-12-05 に確認。作者の判断で当面は適用しない）** | 選手が次の PHASE に進んだら（`phase_advances` に行が入ったら）指導者へ「選手が次の PHASE に進みました」を送るトリガー。トリガーの追加だけ。戻し方はファイルの冒頭 |
 | v50_jiss_degree | **適用（2026-12-12）** | `jiss_grade` の制約を度つきの値に付け替え（`I`・`II-1`〜`III-3`、度なしの `II`/`III` も当面受け付ける）。制約だけ。戻し方はファイルの冒頭 |
+| v60_personal_login | **適用（2026-12-26）** | 選手と指導者の専用ログイン：`player_login`・`staff_*` の関数、`resprint_private.staff_accounts`・`staff_devices`、`transfer_codes.staff_account_id`。`transfer_create`・`transfer_redeem`・`exercise_video_set` は引数を変えずに置き換え。戻し方はファイルの冒頭 |
 | v59_admin_enter_org | **適用（2026-12-26）** | `admin_enter_org()`（管理者が組織の指導者画面に入る）、`org_renew()` の管理者は12時間、`exercise_video_set()` は管理者が組織の中で登録した動画をその組織だけに。関数の追加と置き換えだけ。戻し方はファイルの冒頭 |
 | v58_youth_no_report_reminder | **適用（2026-12-20）** | 育成チームの子には「今日の日報がまだです」を送らない（`run_report_reminders_at()` で `team_type='youth'` を除く）。関数の置き換えだけ |
 | v57_guardian_message_reactions | **適用（2026-12-20）** | `guardian_message_reactions`（保護者のメッセージへの指導者のスタンプ）、`guardian_messages_list()`・`guardian_reports()` が reactions を返す。追加と関数の置き換えだけ |
@@ -465,9 +466,17 @@ const APP_BUILD = "v15.62";
 ```
 管理者   Supabase Auth のメール＋パスワード。app_admins に登録された人だけ   … 組織の作成・パスワード変更・削除
 組織     組織ID＋組織パスワード → org_login() が照合                        … 30日間この端末に保存
-  ├ 指導者 指導者パスワード（管理者が組織ごとに設定。照合はサーバー側 coach_check）  ← データの仕切りは今も画面だけ
-  └ 選手   players.pin（4桁）                ← 同上
+  ├ 指導者 名前＋自分のパスワード（staff_login。登録のときだけ共通の指導者パスワードが要る） ← データの仕切りは今も画面だけ
+  └ 選手   名前＋暗証番号4桁（player_login）                                          ← 同上
 ```
+
+- **専用ログイン**（v15.64・v60。作者の依頼 2026-12-26「一覧から選ぶのではなく自分専用のログイン。アプリを開けば自分のページ」）：
+  - 選手：名前の一覧は出さない。登録済みの選手は、今の名前と暗証番号のまま使える（空白・全角半角の違いは無視）。同じ名前の二重登録は画面で止める。新規登録した端末も覚える。
+  - 指導者：1人ずつ `resprint_private.staff_accounts`（名前・役職・bcrypt）。ログイン中の端末は `staff_devices`（`org_memberships` とひもづき、組織から抜けると消える）。
+    開いたとき `staff_me()` がサーバーで確かめ、そのまま自分の役職の画面にする（端末の保存だけでは入れない）。パスワードを忘れたら、共通の指導者パスワードで同じ名前を登録し直す。
+  - 共通の指導者パスワードを変えると、変えた本人以外の指導者の登録は消える（トリガー `resprint_staff_reset`）。1人だけ外すときは「その他」の「指導者のログイン」（`StaffAccountsCard`）。
+  - 端末の保存 `resprint.loginKind`（`"staff"` なら指導者の画面から始める）。引き継ぎコードは指導者のログインも引き継ぐ。
+  - 管理者の「指導者画面を開く」（`org.asAdmin`）と保護者の画面は、このログインを使わない。
 
 - **組織ログイン**：`ensureAnonymousSession()` で匿名サインイン → `rpc/org_login(p_org_id, p_password)`。
   成功すると `org_memberships` に行ができ、RLS で自分の組織の行だけ読み書きできる。
@@ -593,7 +602,7 @@ const APP_BUILD = "v15.62";
 2. **本番DBを変える前に控えを取る**：`select * from resprint_backup.take_snapshot('v23 の前');`（書き込み用の接続から）。
    戻し方は `supabase_migration_v22_snapshot.sql` の冒頭。写真・動画のファイルは対象外。
 3. **端末に保存しているものの名前と形を変えない**：`resprint.auth` / `resprint.org` / `resprint.player`（ログイン）、
-   `resprint.draft.report.<選手ID>` / `resprint.draft.chat.<選手ID>`（書きかけ）、`resprint.chatSeen.<選手ID>` / `resprint.reportSeen.<選手ID>`（既読）、`resprint.staffRole`（指導者の立場。v15.30）。
+   `resprint.draft.report.<選手ID>` / `resprint.draft.chat.<選手ID>`（書きかけ）、`resprint.chatSeen.<選手ID>` / `resprint.reportSeen.<選手ID>`（既読）、`resprint.staffRole`（指導者の立場。v15.30）、`resprint.loginKind`（v15.64）。
    変えると選手がログアウトされたり、書きかけが消えたりする。変えるなら古い形も読めるようにする。
 4. **ログインの保存を消すのは、本当に無効なときだけ。** 通信エラーでは消さない（「もう一度試す」を出す）。
 5. **勝手に読み込み直さない。** 更新は `UpdateNotice` のボタン（または長く使っていなかったとき）に任せる。
@@ -733,6 +742,10 @@ v16 後も残る穴（優先順。2026-09-27 のレビューで確認したも�
 ---
 
 ## 変更履歴
+
+### 2026-12-26（v15.64・v60：Claude Code）
+- 選手と指導者の専用ログイン（作者の依頼）。上の「ログイン構造」を参照。指導者モードに入るたびの共通パスワードと立場の選択はなくなり、開くだけで自分の役職の画面になる。
+  指導者は、最初の1回だけ登録が要る。`coachSecret`（共通パスワードのメモリ保存）は廃止。
 
 ### 2026-12-26（v15.62・v59：Claude Code）
 - 管理者画面の組織一覧から、各組織の指導者画面にワンクリックで入れる（作者の依頼）。組織一覧は管理者画面の一番上に移した。
