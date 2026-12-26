@@ -1398,6 +1398,75 @@ ok(Number((await db.query("select count(*)::int n from pg_trigger where tgname =
   await db.exec("delete from exercise_videos where name = 'Vid59'; delete from players where id in ('v59-k','v59-b')");
 }
 
+// ===== v60：選手と指導者の専用ログイン =====
+{
+  const F = "supabase_migration_v60_personal_login.sql";
+  let e = await run(F); ok(!e, "[v60] 適用 1 回目 " + (e || ""));
+  e = await run(F); ok(!e, "[v60] 適用 2 回目（冪等）" + (e || ""));
+  const [A, B, C, D] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+  await db.exec([A, B, C, D].map((u) => `insert into auth.users (id, is_anonymous) values ('${u}', true)`).join(";"));
+  await as(ADMIN, "select public.admin_create_org('v60-org','V60','v60-org-pass','v60-coach')");
+  await as(ADMIN, "select public.admin_create_org('v60-oth','V60B','v60-oth-pass','v60-othco')");
+  await db.exec("insert into players (id, org_id, name, pin) values ('v60-1','v60-org','松尾 太郎','1111'),('v60-2','v60-oth','松尾 太郎','2222'),('v60-3','v60-org','同名','3333'),('v60-4','v60-org','同 名','3333')");
+  const join = (u) => as(u, "select public.org_login('v60-org','v60-org-pass')");
+  const pl = (u, n, p, o = "v60-org") => as(u, "select public.player_login($1,$2,$3)", [o, n, p]);
+  const sl = (u, n, p) => as(u, "select public.staff_login('v60-org',$1,$2)", [n, p]);
+  const reg = (u, c, n, r, p, rep = false) => as(u, "select public.staff_register('v60-org',$1,$2,$3,$4,$5)", [c, n, r, p, rep]);
+  const me = async (u) => one(await as(u, "select public.staff_me('v60-org')"));
+  ok(!!(await pl(A, "松尾太郎", "1111")).error, "[v60] 組織に入っていない人は、選手のログインを試せない");
+  for (const u of [A, B, C, D]) await join(u);
+  ok(one(await pl(A, "松尾　太郎", "1111"))?.id === "v60-1", "[v60] 登録済みの選手は、空白の違いがあっても名前と暗証番号で入れる");
+  ok(one(await pl(A, "松尾太郎", "2222")) === null && one(await pl(A, "いない", "1111")) === null && one(await pl(A, "", "1111")) === null, "[v60] 暗証番号違い（別の組織の同名の人の番号を含む）・ない名前・空の名前では入れない");
+  ok(!!(await pl(A, "松尾太郎", "2222", "v60-oth")).error, "[v60] ほかの組織の選手には入れない");
+  ok(/2人います/.test((await pl(A, "同名", "3333")).error || ""), "[v60] 名前も暗証番号も同じ2人は、案内を出す");
+  for (let i = 0; i < 7; i++) await pl(A, "松尾太郎", "0000");
+  ok(/15分/.test((await pl(A, "松尾太郎", "1111")).error || ""), "[v60] 間違いが10回続くと止まる");
+  ok(one(await pl(B, "松尾太郎", "1111"))?.id === "v60-1", "[v60] 別の端末の本人は止まらない");
+
+  ok(one(await reg(B, "wrong", "井口", "doctor", "doctor-pass"))?.reason === "coach", "[v60] 共通の指導者パスワードが違うと登録できない");
+  ok(!!(await reg(B, "v60-coach", "井口", "boss", "doctor-pass")).error && !!(await reg(B, "v60-coach", "井口", "doctor", "short")).error, "[v60] ない役職・短いパスワードは受け付けない");
+  ok((await me(B)) == null, "[v60] 登録していない端末は指導者ではない");
+  ok(one(await reg(B, "v60-coach", "井口 先生", "doctor", "doctor-pass"))?.ok === true && (await me(B))?.role === "doctor", "[v60] 登録すると、その端末は指導者としてログイン中になる");
+  ok((await me(A)) == null, "[v60] ほかの端末は指導者にならない");
+  ok(one(await sl(C, "井口先生", "wrong-pass")) === null && one(await sl(C, "井口先生", "doctor-pass"))?.name === "井口 先生", "[v60] 別の端末でも、名前と自分のパスワードで入れる");
+  ok(one(await reg(D, "v60-coach", "井口先生", "coach", "another-pass"))?.exists === true && (await me(B))?.role === "doctor", "[v60] 同じ名前の登録は、確かめるまで上書きしない");
+  ok(!!(await as(A, "select public.staff_list('v60-org')")).error && !!(await as(A, "select public.staff_remove('v60-org', gen_random_uuid())")).error, "[v60] 選手の端末からは、指導者の一覧も削除もできない");
+  ok(one(await as(B, "select public.exercise_video_set('v60-org','','V60','https://youtu.be/v60')")) === true && !!(await as(A, "select public.exercise_video_set('v60-org','','V60','https://youtu.be/x')")).error, "[v60] 専用ログイン中の指導者だけが、共通パスワードなしで動画を登録できる");
+  ok(one(await as(B, "select public.staff_set_role('v60-org','trainer')")) === true && (await me(C))?.role === "trainer", "[v60] 役職を変えると、本人のほかの端末にも反映される");
+
+  // 引き継ぎコード
+  const code = one(await as(B, "select public.transfer_create('v60-org', null)")).code;
+  const E = randomUUID(); await db.exec(`insert into auth.users (id, is_anonymous) values ('${E}', true)`);
+  ok(one(await as(E, "select public.transfer_redeem($1)", [code]))?.staff?.name === "井口 先生" && (await me(E))?.role === "trainer", "[v60] 引き継ぎコードで、指導者のログインも引き継がれる");
+  const code2 = one(await as(A, "select public.transfer_create('v60-org', 'v60-1')")).code;
+  const G = randomUUID(); await db.exec(`insert into auth.users (id, is_anonymous) values ('${G}', true)`);
+  const r2 = one(await as(G, "select public.transfer_redeem($1)", [code2]));
+  ok(r2?.player?.id === "v60-1" && r2.staff == null && (await me(G)) == null, "[v60] 選手の引き継ぎは今までどおり（指導者にはならない）");
+
+  // パスワードを忘れたとき・削除・共通パスワードの変更・組織から抜ける
+  ok(one(await reg(C, "v60-coach", "井口先生", "doctor", "new-doctor-pass", true))?.ok === true && (await me(C))?.role === "doctor" && (await me(B)) == null && (await me(E)) == null, "[v60] パスワードを決め直すと、ほかの端末は入り直し");
+  await reg(D, "v60-coach", "佐藤", "coach", "sato-pass-1");
+  const list = one(await as(C, "select public.staff_list('v60-org')"));
+  ok(list.length === 2 && list.filter((x) => x.me).length === 1 && !JSON.stringify(list).includes("hash"), "[v60] 指導者の一覧に、パスワードのハッシュは出ない");
+  ok(one(await as(C, "select public.staff_remove('v60-org',$1)", [list.find((x) => !x.me).id])) === true && (await me(D)) == null && one(await sl(D, "佐藤", "sato-pass-1")) === null, "[v60] 登録を消された指導者は、その場で入れなくなる");
+  await reg(D, "v60-coach", "佐藤", "coach", "sato-pass-1");
+  ok(one(await as(C, "select public.coach_change_password('v60-org','v60-coach','v60-coach2')")) === true && (await me(C)) != null && (await me(D)) == null && one(await sl(D, "佐藤", "sato-pass-1")) === null, "[v60] 共通パスワードを変えると、変えた本人以外は登録し直し");
+  await as(ADMIN, "select public.admin_set_coach_password('v60-org','v60-coach3')");
+  ok((await me(C)) == null, "[v60] 管理者が共通パスワードを変えると、全員が登録し直し");
+  await reg(C, "v60-coach3", "井口", "doctor", "doctor-pass");
+  await as(C, "select public.org_leave('v60-org')"); await join(C);
+  ok((await me(C)) == null && one(await sl(C, "井口", "doctor-pass"))?.role === "doctor", "[v60] 組織から抜けた端末は、入り直しても指導者のままにはならない");
+  await as(C, "select public.staff_logout('v60-org')");
+  ok((await me(C)) == null, "[v60] ログアウトできる");
+  ok(!!(await as(C, "select * from resprint_private.staff_accounts")).error && !!(await as(null, "select public.staff_login('v60-org','井口','doctor-pass')")).error && !!(await as(C, "select resprint_private.staff_of('v60-org')")).error, "[v60] 登録の表は読めず、匿名キーだけではログインできない");
+  await as(ADMIN, "select public.admin_enter_org('v60-org')");
+  ok(one(await as(ADMIN, "select public.staff_list('v60-org')"))?.length === 1, "[v60] 管理者は、組織に入って指導者の一覧を見られる");
+  ok(one(await as(C, "select public.coach_check('v60-org','v60-coach3')"))?.ok === true, "[v60] 今のアプリの指導者パスワードの照合は、そのまま動く");
+  ok(!(await as(ADMIN, "select public.admin_delete_org('v60-org')")).error && (await db.query("select count(*)::int n from resprint_private.staff_accounts")).rows[0].n === 0, "[v60] 組織を消すと、指導者の登録も消える");
+  await as(ADMIN, "select public.admin_delete_org('v60-oth')");
+  await db.exec("delete from exercise_videos where name = 'V60'");
+}
+
 // ===== ④ finalize =====
 ok(!(await run("supabase_migration_v17_finalize.sql")), "[④] v17_finalize の実行 1 回目");
 ok(!(await run("supabase_migration_v17_finalize.sql")), "[④] v17_finalize の実行 2 回目（冪等）");
