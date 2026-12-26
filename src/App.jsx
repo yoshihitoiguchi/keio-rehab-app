@@ -42,6 +42,7 @@ import {
   Gauge,
   ChevronUp,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Smartphone,
   X,
@@ -373,7 +374,7 @@ function errText(err) {
 
 // 画面右上に表示するビルド識別子。
 // デプロイが反映されているかを一目で確認するためのもの。
-const APP_BUILD = "v15.62";
+const APP_BUILD = "v15.63";
 // 種目の動画の「共通の動画」を書き換えられる組織（v51。ほかの組織の指導者が登録した動画は、その組織にだけ出る）
 const VIDEO_MASTER_ORG = "keiotf";
 
@@ -6251,8 +6252,18 @@ function PlayerManagement({ orgId, masterProtocols, coachPlayers, setCoachPlayer
 }
 
 // ---------- v15.40：毎日のコンディションの記録（グラフ・指導者の表示・怪我の登録） ----------
+// グラフの目盛り。最大値が収まるように、きりのよい幅で 0 から並べる（steps を渡すとその中から選ぶ）
+function axisTicks(maxValue, steps) {
+  const m = Math.max(1, maxValue);
+  const pow = 10 ** Math.floor(Math.log10(m));
+  const candidates = steps || [0.1, 0.2, 0.5, 1, 2, 5].map((k) => k * pow).filter((x) => x >= 1);
+  const step = candidates.find((x) => m / x <= 4) || candidates[candidates.length - 1];
+  return Array.from({ length: Math.ceil(m / step) + 1 }, (_, i) => i * step);
+}
+
 // 直近の日ごとの棒グラフ（1日1本。その日の最後の記録を使う）。数字を並べるだけで、良い・悪いは書かない
-function DailyBars({ reports, valueOf, max, label, unit = "", color = "#2563eb", days = 14, testId }) {
+// v15.63：左に目盛り、棒の上にその日の値、下に1日おきの日付を出す。右上はいちばん新しい記録の日付と値
+function DailyBars({ reports, valueOf, max, tickSteps, label, unit = "", color = "#1d4a8a", days = 14, testId }) {
   const byDate = new Map();
   for (const r of reports || []) if (r.date) byDate.set(r.date, r);
   const list = [];
@@ -6267,33 +6278,69 @@ function DailyBars({ reports, valueOf, max, label, unit = "", color = "#2563eb",
   }
   const vals = list.filter((x) => x.v !== null);
   if (!vals.length) return null;
-  const top = Math.max(max || 0, ...vals.map((x) => x.v)) || 1;
-  const w = 320;
-  const h = 70;
-  const bw = w / days;
+  const ticks = axisTicks(Math.max(max || 0, ...vals.map((x) => x.v)), tickSteps);
+  const top = ticks[ticks.length - 1];
+  const w = 340;
+  const left = 32;
+  const right = 6;
+  const head = 14;
+  const plotH = 96;
+  const base = head + plotH;
+  const bw = (w - left - right) / days;
+  const toY = (v) => base - (v / top) * plotH;
   const latest = vals[vals.length - 1];
   return (
     <div data-testid={testId}>
-      <p className="text-xs text-slate-500 flex justify-between">
+      <p className="text-xs text-slate-500 flex justify-between gap-2">
         <span>{label}</span>
-        <span className="font-bold text-slate-700">
-          {latest.v}
-          {unit}
+        <span className="shrink-0">
+          {shortDateJa(latest.key)}{" "}
+          <span className="font-bold text-slate-700">
+            {latest.v}
+            {unit}
+          </span>
         </span>
       </p>
-      <svg viewBox={`0 0 ${w} ${h + 14}`} className="w-full mt-1" role="img" aria-label={label}>
-        {list.map((x, i) => (
-          <g key={x.key}>
-            {x.v !== null && (
-              <rect x={i * bw + 2} y={h - (x.v / top) * h} width={bw - 4} height={Math.max(1, (x.v / top) * h)} rx="2" fill={color} />
-            )}
-            {(i === 0 || i === days - 1 || i === Math.floor(days / 2)) && (
-              <text x={i * bw + bw / 2} y={h + 12} fontSize="9" textAnchor="middle" fill="#94a3b8">
-                {Number(x.key.slice(5, 7))}/{Number(x.key.slice(8, 10))}
-              </text>
-            )}
+      <svg viewBox={`0 0 ${w} ${base + 18}`} className="w-full max-w-xl mt-1" role="img" aria-label={label}>
+        {ticks.map((v) => (
+          <g key={v}>
+            <line x1={left} y1={toY(v)} x2={w} y2={toY(v)} stroke={v === 0 ? "#cbd5e1" : "#dcdcd9"} strokeWidth="1" />
+            <text data-tick x={left - 5} y={toY(v) + 3.5} fontSize="11" textAnchor="end" fill="#62625e">
+              {v}
+            </text>
           </g>
         ))}
+        {list.map((x, i) => {
+          const cx = left + i * bw + bw / 2;
+          return (
+            <g key={x.key}>
+              {x.v !== null && (
+                <>
+                  <rect x={cx - bw / 2 + 3} y={Math.min(toY(x.v), base - 1)} width={bw - 6} height={Math.max(1, base - toY(x.v))} rx="2" fill={color} />
+                  <text
+                    data-value
+                    x={cx}
+                    y={toY(x.v) - 3}
+                    fontSize={String(x.v).length > 3 ? 9 : 11}
+                    fontWeight="bold"
+                    textAnchor="middle"
+                    fill="#334155"
+                    stroke="#fff"
+                    strokeWidth="2.5"
+                    style={{ paintOrder: "stroke" }}
+                  >
+                    {x.v}
+                  </text>
+                </>
+              )}
+              {(days - 1 - i) % 2 === 0 && (
+                <text data-date x={cx} y={base + 13} fontSize="11" textAnchor="middle" fill="#62625e">
+                  {shortDateJa(x.key)}
+                </text>
+              )}
+            </g>
+          );
+        })}
       </svg>
     </div>
   );
@@ -6319,13 +6366,12 @@ function ConditionDots({ reports, days = 14 }) {
           悪い <span className="font-bold text-slate-700">{bad}</span> 日／{days}日
         </span>
       </p>
-      <div className="mt-1.5 flex justify-between">
-        {list.map((x) => (
-          <span
-            key={x.key}
-            title={x.key}
-            className={`w-4 h-4 rounded-full ${x.c === "good" ? "bg-green-500" : x.c === "bad" ? "bg-amber-500" : "bg-slate-200"}`}
-          />
+      <div className="mt-1.5 flex max-w-xl">
+        {list.map((x, i) => (
+          <span key={x.key} title={x.key} className="flex-1 min-w-0 flex flex-col items-center gap-1">
+            <span className={`w-4 h-4 rounded-full ${x.c === "good" ? "bg-green-500" : x.c === "bad" ? "bg-amber-500" : "bg-slate-200"}`} />
+            <span className="h-3 text-[11px] leading-3 text-slate-500 whitespace-nowrap">{(days - 1 - i) % 2 === 0 ? shortDateJa(x.key) : ""}</span>
+          </span>
         ))}
       </div>
       <p className="mt-1 text-[10px] text-slate-400 flex gap-3">
@@ -6393,18 +6439,18 @@ function ConditionTrends({ reports }) {
         ))}
       </div>
       {on("condition") && <ConditionDots reports={reports} />}
-      {on("sleep") && <DailyBars reports={reports} valueOf={(r) => r.sleepHours} max={10} label="睡眠時間" unit="時間" color="#6366f1" testId="chart-sleep" />}
+      {on("sleep") && <DailyBars reports={reports} valueOf={(r) => r.sleepHours} max={10} label="睡眠時間" unit="時間" color="#1d4a8a" testId="chart-sleep" />}
       {on("load") && (
         <div>
-          <DailyBars reports={reports} valueOf={(r) => sessionLoadOf(r)} label="練習の負荷（きつさ×練習時間）" color="#f97316" testId="chart-load" />
+          <DailyBars reports={reports} valueOf={(r) => sessionLoadOf(r)} label="練習の負荷（きつさ×練習時間）" color="#1d4a8a" testId="chart-load" />
           <p className="text-[11px] text-slate-500 mt-1" data-testid="load-weeks">
             直近7日の合計 <span className="font-bold text-slate-700">{lw.recent}</span>
             ・その前の3週間の週平均 <span className="font-bold text-slate-700">{lw.beforeAvg}</span>
           </p>
         </div>
       )}
-      {on("practice") && <DailyBars reports={reports} valueOf={(r) => r.practiceMinutes} label="練習時間" unit="分" color="#0ea5e9" />}
-      {on("pain") && <DailyBars reports={reports} valueOf={(r) => r.vas} max={10} label="痛み" color="#ef4444" testId="chart-pain" />}
+      {on("practice") && <DailyBars reports={reports} valueOf={(r) => r.practiceMinutes} label="練習時間" unit="分" tickSteps={[15, 30, 60, 120]} color="#1d4a8a" testId="chart-practice" />}
+      {on("pain") && <DailyBars reports={reports} valueOf={(r) => r.vas} max={10} label="痛み" color="#c62f2f" testId="chart-pain" />}
     </div>
   );
 }
@@ -7061,11 +7107,11 @@ function PlayerDetailPanel({
 
 // ---------- コンディション推移の折れ線グラフ（外部ライブラリ不使用） ----------
 // v15.36：スマホで読みやすいように、目盛り（0・5・10）と日付を入れ、線ごとに表示を切り替えられるようにした。
-//   最初は痛みだけを出す（3本重なると読みにくいため）。いちばん新しい値は線の右端に数字で出す。
+//   最初は痛みだけを出す（3本重なると読みにくいため）。
 const TREND_SERIES = [
-  { key: "vas", color: "#ef4444", label: "痛み" },
-  { key: "fatigue", color: "#f97316", label: "疲労度" },
-  { key: "sleepQuality", color: "#3b82f6", label: "睡眠の質" },
+  { key: "vas", color: "#c62f2f", label: "痛み" },
+  { key: "fatigue", color: "#d9772b", label: "疲労度" },
+  { key: "sleepQuality", color: "#1d4a8a", label: "睡眠の質" },
 ];
 
 function shortDateJa(d) {
@@ -7074,30 +7120,40 @@ function shortDateJa(d) {
   return m ? `${Number(m[1])}/${Number(m[2])}` : String(d);
 }
 
+// v15.63：数字が読めるように、14件までは全部の値を出す（1項目なら点の上、2項目以上なら日付の下に表で並べる）。
+//   それより長い期間は、グラフを触るか ‹ › で選んだ日の値を下に出す。
 function SimpleTrendChart({ reports, limit = 14 }) {
   const [shown, setShown] = useState({ vas: true, fatigue: false, sleepQuality: false });
+  const [picked, setPicked] = useState(null);
   const recent = limit ? reports.slice(-limit) : reports;
   if (recent.length < 2) return <p className="text-xs text-slate-400">記録が2件になるとグラフが出ます。</p>;
 
+  const active = TREND_SERIES.filter((s) => shown[s.key]);
+  const showAll = recent.length <= 14;
+  const rows = showAll && active.length > 1 ? active : [];
   const width = 340;
-  const height = 190;
-  const left = 26;
-  const right = 22;
-  const top = 12;
-  const bottom = 26;
+  const left = rows.length ? 66 : 26;
+  const right = 16;
+  const top = 20;
+  const plotH = 150;
+  const base = top + plotH;
+  const rowH = 17;
+  const height = base + 24 + rows.length * rowH;
   const plotW = width - left - right;
-  const plotH = height - top - bottom;
-  const toX = (i) => left + (recent.length === 1 ? plotW / 2 : (i * plotW) / (recent.length - 1));
-  const toY = (v) => top + plotH - (Math.max(0, Math.min(10, v)) / 10) * plotH;
+  const lastIdx = recent.length - 1;
+  const toX = (i) => left + (i * plotW) / lastIdx;
+  const toY = (v) => base - (Math.max(0, Math.min(10, v)) / 10) * plotH;
   const has = (v) => v !== null && v !== undefined && v !== "" && !Number.isNaN(Number(v));
 
-  // 日付のラベルは多くても5つ（重ならないように）
-  const labelCount = Math.min(5, recent.length);
-  const labelIdx = new Set(
-    Array.from({ length: labelCount }, (_, k) => Math.round((k * (recent.length - 1)) / Math.max(1, labelCount - 1)))
-  );
+  // 日付のラベル：いちばん新しい日から、重ならない間隔で並べる
+  const every = Math.max(1, Math.ceil(32 / (plotW / lastIdx)));
   const showDots = recent.length <= 31;
-  const active = TREND_SERIES.filter((s) => shown[s.key]);
+  const sel = Math.min(picked ?? lastIdx, lastIdx);
+  const pick = (e) => {
+    const box = e.currentTarget.ownerSVGElement.getBoundingClientRect();
+    const x = ((e.clientX - box.left) / box.width) * width;
+    setPicked(Math.max(0, Math.min(lastIdx, Math.round(((x - left) / plotW) * lastIdx))));
+  };
 
   return (
     <div>
@@ -7120,55 +7176,107 @@ function SimpleTrendChart({ reports, limit = 14 }) {
           );
         })}
       </div>
-      <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto" role="img" aria-label="コンディションの推移">
-        {[0, 5, 10].map((v) => (
+      <svg viewBox={`0 0 ${width} ${height}`} className="w-full max-w-xl h-auto" role="img" aria-label="コンディションの推移">
+        {[0, 2, 4, 6, 8, 10].map((v) => (
           <g key={v}>
-            <line
-              x1={left}
-              y1={toY(v)}
-              x2={width - right}
-              y2={toY(v)}
-              stroke={v === 0 ? "#cbd5e1" : "#e2e8f0"}
-              strokeWidth="1"
-              strokeDasharray={v === 0 ? undefined : "3,3"}
-            />
-            <text x={left - 6} y={toY(v) + 4} textAnchor="end" fontSize="11" fill="#64748b">
+            <line x1={left} y1={toY(v)} x2={width - right} y2={toY(v)} stroke={v === 0 ? "#cbd5e1" : "#dcdcd9"} strokeWidth="1" />
+            <text data-tick x={left - 9} y={toY(v) + 4} textAnchor="end" fontSize="11" fill="#62625e">
               {v}
             </text>
           </g>
         ))}
         {recent.map((r, i) =>
-          labelIdx.has(i) ? (
-            <text
-              key={`d${i}`}
-              x={toX(i)}
-              y={height - 8}
-              textAnchor={i === 0 ? "start" : i === recent.length - 1 ? "end" : "middle"}
-              fontSize="11"
-              fill="#64748b"
-            >
+          (lastIdx - i) % every === 0 ? (
+            <text key={`d${i}`} data-date x={toX(i)} y={base + 17} textAnchor="middle" fontSize="11" fill="#62625e">
               {shortDateJa(r.date)}
             </text>
           ) : null
         )}
+        {!showAll && <line x1={toX(sel)} y1={top} x2={toX(sel)} y2={base} stroke="#94a3b8" strokeWidth="1" />}
         {active.map((s) => {
           const pts = recent
-            .map((r, i) => (has(r[s.key]) ? { x: toX(i), y: toY(Number(r[s.key])), v: Number(r[s.key]) } : null))
+            .map((r, i) => (has(r[s.key]) ? { i, x: toX(i), y: toY(Number(r[s.key])), v: Number(r[s.key]) } : null))
             .filter(Boolean);
           if (pts.length === 0) return null;
           const d = pts.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x} ${p.y}`).join(" ");
-          const last = pts[pts.length - 1];
           return (
             <g key={s.key}>
-              <path d={d} fill="none" stroke={s.color} strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" />
-              {showDots && pts.map((p, i) => <circle key={i} cx={p.x} cy={p.y} r="3" fill="#fff" stroke={s.color} strokeWidth="2" />)}
-              <text x={last.x + 5} y={last.y + 4} fontSize="12" fontWeight="bold" fill={s.color}>
-                {last.v}
-              </text>
+              <path d={d} fill="none" stroke={s.color} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+              {pts
+                .filter((p) => showDots || p.i === sel)
+                .map((p) => (
+                  <circle key={p.i} cx={p.x} cy={p.y} r="3" fill={!showAll && p.i === sel ? s.color : "#fff"} stroke={s.color} strokeWidth="2" />
+                ))}
+              {showAll &&
+                active.length === 1 &&
+                pts.map((p) => (
+                  <text
+                    key={`v${p.i}`}
+                    data-value
+                    x={p.x}
+                    y={p.y - 7}
+                    textAnchor="middle"
+                    fontSize="11"
+                    fontWeight="bold"
+                    fill="#334155"
+                    stroke="#fff"
+                    strokeWidth="3"
+                    style={{ paintOrder: "stroke" }}
+                  >
+                    {p.v}
+                  </text>
+                ))}
             </g>
           );
         })}
+        {rows.map((s, k) => {
+          const y = base + 24 + (k + 1) * rowH - 5;
+          return (
+            <g key={`r${s.key}`}>
+              <circle cx="4" cy={y - 3.5} r="3" fill={s.color} />
+              <text x="10" y={y} fontSize="11" fill="#62625e">
+                {s.label}
+              </text>
+              {recent.map((r, i) => (
+                <text key={i} data-value x={toX(i)} y={y} textAnchor="middle" fontSize="11" fontWeight="bold" fill="#334155">
+                  {has(r[s.key]) ? Number(r[s.key]) : "-"}
+                </text>
+              ))}
+            </g>
+          );
+        })}
+        {!showAll && (
+          <rect
+            data-testid="trend-hit"
+            x="0"
+            y="0"
+            width={width}
+            height={base}
+            fill="transparent"
+            style={{ touchAction: "pan-y", cursor: "pointer" }}
+            onPointerDown={pick}
+            onPointerMove={pick}
+          />
+        )}
       </svg>
+      {!showAll && active.length > 0 && (
+        <div className="max-w-xl flex items-center justify-between gap-2 mt-1" data-testid="trend-picked">
+          <button type="button" aria-label="前の記録" disabled={sel === 0} onClick={() => setPicked(sel - 1)} className="p-2 text-slate-500 disabled:opacity-30">
+            <ChevronLeft size={18} />
+          </button>
+          <p className="text-xs text-slate-600 text-center">
+            {shortDateJa(recent[sel].date)}
+            {active.map((s) => (
+              <span key={s.key} className="ml-3 whitespace-nowrap">
+                {s.label} <span className="font-bold text-slate-800">{has(recent[sel][s.key]) ? Number(recent[sel][s.key]) : "-"}</span>
+              </span>
+            ))}
+          </p>
+          <button type="button" aria-label="次の記録" disabled={sel === lastIdx} onClick={() => setPicked(sel + 1)} className="p-2 text-slate-500 disabled:opacity-30">
+            <ChevronRight size={18} />
+          </button>
+        </div>
+      )}
       {active.length === 0 && <p className="text-xs text-slate-400 mt-1">上のボタンで表示する項目を選んでください。</p>}
     </div>
   );
