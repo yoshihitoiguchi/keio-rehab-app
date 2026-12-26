@@ -102,6 +102,21 @@ function respond(st, url, method, body) {
   if (p === "/rest/v1/rpc/signup_create_org") { st.signupArgs = json; return { id: json.p_id, name: json.p_name, copied: { protocols: 2, exercises: 62 }, coach_password_set: true }; }
   if (p.startsWith("/storage/v1/object/sign/attachments/")) return { signedURL: "/object/sign/attachments/" + p.split("/sign/attachments/")[1] + "?token=t" };
   if (p === "/rest/v1/rpc/coach_check") return { set: true, ok: json?.p_password === "coach" };
+  // v60：専用ログイン（st.staffMe：この端末でログイン中の指導者）
+  if (p === "/rest/v1/rpc/player_login") return json?.p_name?.replace(/\s/g, "") === "山田太郎" && json?.p_pin === "1111" ? { id: "p-1", name: "山田 太郎" } : null;
+  if (p === "/rest/v1/rpc/staff_me") return st.staffMeFails ? { __status: 500 } : st.staffMe || null;
+  if (p === "/rest/v1/rpc/staff_login") { if (json?.p_name !== "井口" || json?.p_password !== "my-password") return null; return (st.staffMe = { id: "s-1", name: "井口", role: "doctor" }); }
+  if (p === "/rest/v1/rpc/staff_register") {
+    st.staffRegs = [...(st.staffRegs || []), json];
+    if (json.p_coach_password !== "coach") return { ok: false, reason: "coach" };
+    if (st.staffExists && !json.p_replace) return { ok: false, exists: true };
+    st.staffMe = { id: "s-1", name: json.p_name, role: json.p_role };
+    return { ok: true, ...st.staffMe };
+  }
+  if (p === "/rest/v1/rpc/staff_logout") { st.staffMe = null; return null; }
+  if (p === "/rest/v1/rpc/staff_set_role") { st.staffMe = { ...st.staffMe, role: json.p_role }; return true; }
+  if (p === "/rest/v1/rpc/staff_list") return [...(st.staffMe ? [{ ...st.staffMe, me: true }] : []), ...(st.otherStaff || [])];
+  if (p === "/rest/v1/rpc/staff_remove") { st.otherStaff = (st.otherStaff || []).filter((x) => x.id !== json.p_id); return true; }
   if (p === "/rest/v1/rpc/terms_status") return st.terms ? { version: st.terms.version, body: st.terms.body, accepted: Boolean(st.termsAccepted) } : null;
   if (p === "/rest/v1/rpc/terms_accept") { st.termsAccepted = json.p_version; return true; }
   if (p === "/rest/v1/staff_notes") {
@@ -289,16 +304,22 @@ async function orgLogin(p) {
 }
 async function playerLogin(p) {
   await orgLogin(p);
-  await clickText(p, "山田 太郎"); await sleep(400);
+  await p.type('[data-testid="player-login-name"]', "山田太郎");
   await p.type('input[maxlength="4"]', "1111"); await p.keyboard.press("Enter"); await sleep(1500);
+}
+// 指導者の登録（v15.64）。role は画面の表示名
+async function staffRegister(p, { role = "コーチ", name = "井口", coach = "coach", password = "my-password" } = {}) {
+  await p.type('[data-testid="staff-coach-password"]', coach);
+  await p.type('[data-testid="staff-login-name"]', name);
+  for (const e of await p.$$("button")) { if ((await e.evaluate((n) => n.innerText.trim())) === role) { await e.click(); break; } }
+  await p.type('[data-testid="staff-login-password"]', password);
+  await clickText(p, "登録して始める"); await sleep(1500);
 }
 async function coachLogin(p, role = "コーチ") {
   await orgLogin(p);
   await clickText(p, "指導者"); await sleep(500);
-  await p.type('input[type="password"]', "coach"); await p.keyboard.press("Enter"); await sleep(800);
-  // 続けて自分の立場を選ぶ（v15.30）
-  for (const e of await p.$$("button")) { if ((await e.evaluate((n) => n.innerText.trim())) === role) { await e.click(); break; } }
-  await sleep(1200);
+  await clickText(p, "はじめて使う方"); await sleep(300);
+  await staffRegister(p, { role });
 }
 const noOverflow = (p) => p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
 // STEP="…" を付けると、名前にその文字を含む確認だけを動かす（失敗した分の再確認用）
@@ -399,7 +420,7 @@ try {
     await p3.click(box, { clickCount: 3 }); await p3.keyboard.press("Backspace");
     await p3.type(box, "RE:SPRINT 引き継ぎコード：4815 1623"); await sleep(2500);
     t = await text(p3);
-    ok(t.includes("山田 太郎") && t.includes("今日の日報を送る") && !t.includes("あなたの名前を選んでください"), "正しいコードを貼ると、暗証番号なしでその選手の画面が開く");
+    ok(t.includes("山田 太郎") && t.includes("今日の日報を送る") && !t.includes("選手のログイン"), "正しいコードを貼ると、暗証番号なしでその選手の画面が開く");
     ok(p3.errs.length === 0, "例外なし " + p3.errs.join("|"));
   });
 
@@ -785,7 +806,7 @@ try {
     await c.type('[role="dialog"] input', "https://youtu.be/QQQ111");
     await clickText(c, "保存する", '[role="dialog"] button'); await sleep(700);
     const vs = st2.videoSets?.[0];
-    ok(vs?.p_url === "https://youtu.be/QQQ111" && vs.p_org_id === "default" && vs.p_coach_password === "coach" && typeof vs.p_name === "string" && vs.p_name.length > 0
+    ok(vs?.p_url === "https://youtu.be/QQQ111" && vs.p_org_id === "default" && vs.p_coach_password === "" && typeof vs.p_name === "string" && vs.p_name.length > 0
        && !st2.patches.some((x) => x.p === "/rest/v1/exercises") && (await text(c)).includes("動画を変更"),
        "指導者は動画の URL を登録できる（種目名ごと・全組織で共通。指導者パスワードをサーバーが確かめる）");
     // 日報の恐怖心・抜ける接地が、指導者の画面に出る（v15.20 で修正）
@@ -875,6 +896,91 @@ try {
     await p00.close();
   });
 
+  await step("専用ログイン（v15.64）", async () => {
+    const shot = async (p, n) => { if (process.env.SHOT_DIR) await p.screenshot({ path: process.env.SHOT_DIR + "/" + n + ".png" }); };
+    // 選手：一覧は出さない。次からは開くだけ
+    const st = makeState({ injuryDaysAgo: 3 });
+    const p = await newPage(st);
+    await orgLogin(p);
+    let t = await text(p);
+    ok(t.includes("選手のログイン") && !t.includes("山田 太郎"), "選手のログイン画面に、名前の一覧は出ない");
+    await shot(p, "login-player");
+    await p.type('[data-testid="player-login-name"]', "山田太郎"); await p.type('input[maxlength="4"]', "9999"); await p.keyboard.press("Enter"); await sleep(600);
+    ok((await text(p)).includes("名前か暗証番号が違います"), "暗証番号が違うと入れない");
+    await p.click('input[maxlength="4"]', { clickCount: 3 }); await p.keyboard.type("1111"); await p.keyboard.press("Enter"); await sleep(1200);
+    ok((await text(p)).includes("今日の日報を送る"), "名前と暗証番号で自分の画面が開く");
+    await p.reload({ waitUntil: "networkidle0" }); await sleep(800);
+    ok((await text(p)).includes("今日の日報を送る"), "開き直すと、そのまま自分の画面");
+    ok(p.errs.length === 0, "例外なし " + p.errs.join("|"));
+
+    // 新規登録：同じ名前は止める。登録したら次からは開くだけ
+    const r1State = makeState();
+    const r1 = await newPage(r1State);
+    await orgLogin(r1);
+    await clickText(r1, "はじめて使う方はこちら"); await sleep(300);
+    await r1.type('input[placeholder="例：鈴木 颯太"]', "山田太郎"); await r1.select("select", "none");
+    const pins = await r1.$$('input[maxlength="4"]'); await pins[0].type("2222"); await pins[1].type("2222");
+    await clickText(r1, "登録する"); await sleep(500);
+    ok((await text(r1)).includes("この名前はもう登録されています"), "登録済みの名前では、二重に登録できない");
+    await r1.click('input[placeholder="例：鈴木 颯太"]', { clickCount: 3 }); await r1.keyboard.type("佐々木 花");
+    await clickText(r1, "登録する"); await sleep(1000);
+    const r1Saved = await r1.evaluate(() => JSON.parse(localStorage.getItem("resprint.player"))?.value?.id);
+    ok(!!r1Saved && r1State.posts.some((x) => x.p === "/rest/v1/players" && x.b.name === "佐々木 花"), "登録した選手も、この端末に覚える");
+
+    // 指導者：登録 → 開き直すと自分の立場の画面
+    const s2 = makeState({ injuryDaysAgo: 3 }); s2.otherStaff = [{ id: "s-2", name: "佐藤", role: "trainer", me: false }];
+    const c = await newPage(s2);
+    await orgLogin(c);
+    await clickText(c, "指導者"); await sleep(300);
+    await shot(c, "login-staff");
+    await clickText(c, "はじめて使う方"); await sleep(300);
+    await staffRegister(c, { role: "医師", coach: "bad" });
+    ok((await text(c)).includes("チームの指導者パスワードが違います"), "チームの指導者パスワードが違うと登録できない");
+    await shot(c, "login-staff-register");
+    ok(await noOverflow(c), "横にはみ出さない");
+    await c.click('[data-testid="staff-coach-password"]', { clickCount: 3 }); await c.keyboard.type("coach");
+    s2.staffExists = true;
+    await clickText(c, "登録して始める"); await sleep(500);
+    ok((await text(c)).includes("同じ名前の指導者が登録されています"), "同じ名前があるときは確かめる");
+    await clickText(c, "本人なので変更する"); await sleep(1500);
+    ok(s2.staffRegs.at(-1).p_replace === true && (await c.$eval('[data-testid="staff-name"]', (n) => n.innerText)) === "井口", "登録すると指導者の画面が開き、名前が出る");
+    const role = () => c.$eval('select[aria-label="あなたの立場"]', (n) => n.value);
+    await c.reload({ waitUntil: "networkidle0" }); await sleep(1200);
+    ok((await role()) === "doctor" && (await text(c)).includes("山田 太郎"), "開き直すと、パスワードなしで自分の立場の画面");
+    await c.select('select[aria-label="あなたの立場"]', "trainer"); await sleep(400);
+    await c.reload({ waitUntil: "networkidle0" }); await sleep(1200);
+    ok((await role()) === "trainer", "変えた立場は、次に開いたときも同じ");
+    s2.staffMeFails = true;
+    await c.reload({ waitUntil: "networkidle0" }); await sleep(1000);
+    ok((await text(c)).includes("もう一度試す"), "通信できないときは、ログインを消さずにもう一度試せる");
+    s2.staffMeFails = false;
+    await clickText(c, "もう一度試す"); await sleep(1200);
+    ok((await role()) === "trainer", "もう一度試すと入れる");
+    await clickText(c, "その他", "nav button"); await sleep(600);
+    ok((await c.$eval('[data-testid="staff-accounts"]', (n) => n.innerText)).includes("佐藤"), "その他に、登録している指導者の一覧が出る");
+    if (process.env.SHOT_DIR) await (await c.$('[data-testid="staff-accounts"]')).screenshot({ path: process.env.SHOT_DIR + "/staff-accounts.png" });
+    await clickText(c, "登録を消す"); await sleep(300); await clickText(c, "消す", '[role="dialog"] button'); await sleep(600);
+    ok(!s2.otherStaff.length && !(await c.$eval('[data-testid="staff-accounts"]', (n) => n.innerText)).includes("佐藤"), "離れた指導者の登録を消せる");
+    await clickText(c, "ログアウト", '[data-testid="staff-accounts"] button'); await sleep(600);
+    ok((await text(c)).includes("登録済みの方はこちら"), "ログアウトするとログインの画面に戻る");
+    await clickText(c, "登録済みの方はこちら"); await sleep(300);
+    await c.type('[data-testid="staff-login-name"]', "井口"); await c.type('[data-testid="staff-login-password"]', "my-password"); await c.keyboard.press("Enter"); await sleep(1200);
+    ok((await role()) === "doctor", "名前と自分のパスワードでログインできる");
+    s2.staffMe = null; // 登録が消された・共通パスワードが変わった
+    await c.reload({ waitUntil: "networkidle0" }); await sleep(1000);
+    ok(!(await c.$('select[aria-label="あなたの立場"]')) && (await text(c)).includes("指導者の登録"), "サーバー側でログインが切れていれば、指導者の画面は開かない");
+    ok(c.errs.length === 0, "例外なし " + c.errs.join("|"));
+
+    // 「開くだけ」にしない（共用の端末）
+    const c2 = await newPage(makeState());
+    await orgLogin(c2); await clickText(c2, "指導者"); await sleep(300);
+    await c2.click('input[type="checkbox"]');
+    await c2.type('[data-testid="staff-login-name"]', "井口"); await c2.type('[data-testid="staff-login-password"]', "my-password"); await c2.keyboard.press("Enter"); await sleep(1200);
+    ok(await c2.$('select[aria-label="あなたの立場"]'), "覚えない設定でもログインできる");
+    await c2.reload({ waitUntil: "networkidle0" }); await sleep(800);
+    ok((await text(c2)).includes("選手のログイン"), "共用の端末では、開き直すと指導者の画面は開かない");
+  });
+
   await step("指導者ログインで立場を選ぶ（v15.30）", async () => {
     const today = ((d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`)(new Date());
     const st = makeState({ injuryDaysAgo: 3, phase: 5 });
@@ -882,12 +988,10 @@ try {
     const c = await newPage(st);
     await orgLogin(c);
     await clickText(c, "指導者"); await sleep(500);
-    await c.type('input[type="password"]', "coach"); await c.keyboard.press("Enter"); await sleep(800);
+    await clickText(c, "はじめて使う方"); await sleep(300);
     let t = await text(c);
-    ok(t.includes("あなたの立場") && ["医師", "学生トレーナー", "トレーナー", "コーチ"].every((x) => t.includes(x)), "パスワードのあとに、立場を選ぶ画面が出る");
-    await c.screenshot({ path: "/tmp/shot-role.png" }).catch(() => {});
-    for (const e of await c.$$("button")) { if ((await e.evaluate((n) => n.innerText.trim())) === "医師") { await e.click(); break; } }
-    await sleep(1200);
+    ok(t.includes("あなたの立場") && ["医師", "学生トレーナー", "トレーナー", "コーチ"].every((x) => t.includes(x)), "登録のときに、立場を選ぶ");
+    await staffRegister(c, { role: "医師" });
     ok((await c.$eval('select[aria-label="あなたの立場"]', (n) => n.value)) === "doctor", "画面の上に、選んだ立場が出る");
     ok(!(await c.$('select[aria-label="書く人の立場"]')) && !(await c.$('select[aria-label="送信者の立場"]')), "画面ごとの立場の選択はない");
     await clickText(c, "いいね", "button"); await sleep(600);
@@ -1203,7 +1307,7 @@ try {
     ok(st.signupArgs?.p_code === "0123456789abcdef0123456789abcdef" && st.signupArgs?.p_id === "test-fc" && st.signupArgs?.p_coach_password === "coach99", "入力した内容とリンクのコードで組織を作る " + JSON.stringify(st.signupArgs));
     ok(!!(await p.$('[data-testid="signup-done"]')) && (await text(p)).includes("#join="), "作ったあと、メンバーに送る招待リンクが出る");
     await clickText(p, "アプリを始める", "button"); await sleep(1500);
-    ok(!(await p.$('[data-testid="signup-done"]')) && !(await p.$('input[autocomplete="username"]')) && !(await p.evaluate(() => location.hash.includes("signup="))), "「アプリを始める」で、作った組織に入った状態になる");
+    ok(!(await p.$('[data-testid="signup-done"]')) && (await text(p)).includes("選手のログイン") && !(await p.evaluate(() => location.hash.includes("signup="))), "「アプリを始める」で、作った組織に入った状態になる");
     await p.close();
     const st2 = makeState({ injuryDaysAgo: 20 });
     st2.signupCheck = { ok: false, reason: "used" };
@@ -1253,7 +1357,7 @@ try {
     ok(!(await text(p)).includes("ホーム画面に追加できます") && (await p.evaluate(() => document.documentElement.scrollHeight)) <= 844, "ログイン画面が1画面に収まる（長い案内の箱をなくした）");
     await p.type('input[autocomplete="username"]', "default"); await p.type('input[type="password"]', "org-pass-1234");
     await p.keyboard.press("Enter"); await sleep(1200);
-    await clickText(p, "山田 太郎"); await sleep(400);
+    await p.type('[data-testid="player-login-name"]', "山田 太郎");
     await p.type('input[maxlength="4"]', "1111"); await p.keyboard.press("Enter"); await sleep(1500);
     for (const label of ["ホーム", "補助トレ", "日報", "連絡・面談", "使い方"]) {
       await clickText(p, label, "nav button"); await sleep(500);
