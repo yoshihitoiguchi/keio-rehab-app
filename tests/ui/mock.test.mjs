@@ -480,7 +480,7 @@ try {
     await playerLogin(p);
     let t = await text(p);
     ok(t.includes("毎日、日報を送る") && !t.includes("Strength / Eccentric") && !t.includes("続ける"), "使い方タブ：設定のないプロトコルの選手には、続ける種目の説明が出ない");
-    const nums = await p.$$eval("span.rounded-full.bg-blue-600", (a) => a.map((n) => n.innerText.trim()).filter((x) => /^\d+$/.test(x)));
+    const nums = await p.$$eval('[data-testid="guide-title"]', (a) => a.map((n) => n.innerText.trim().split(".")[0]));
     ok(nums.join() === "1,2,3,4,5,6,7,8", "使い方の番号は 1〜8 で続く " + nums.join());
     await clickText(p, "ホーム", "nav button"); await sleep(500);
     t = await text(p);
@@ -594,8 +594,8 @@ try {
     await playerLogin(p);
     let t = await text(p);
     ok(t.includes("今日の日報を送る") && t.includes("日報 3日連続") && !t.includes("おかえりなさい"), "ホームの一番上に「今日の日報を送る」と連続記録が出る");
-    const firstCard = await p.evaluate(() => document.querySelector("main .bg-slate-900")?.innerText.includes("今日の日報を送る"));
-    ok(firstCard === true, "「今日やること」は濃い色のカードで目立たせている");
+    const firstCard = await p.evaluate(() => document.querySelector('[data-testid="today-card"] button.bg-blue-600')?.innerText.includes("今日の日報を送る"));
+    ok(firstCard === true, "「今日やること」でいちばん目立つボタンは、日報を送る");
     await clickText(p, "今日の日報を送る"); await sleep(500);
     t = await text(p);
     ok(t.includes("今日のコンディション") && t.includes("これまでの記録") && (await p.$$("svg polyline, svg path")).length > 0, "日報タブに移動し、これまでの記録のグラフがある");
@@ -1139,7 +1139,7 @@ try {
     st2.extraPlayers = [other("p-2", "佐藤 花子", 2, 6, true), other("p-3", "鈴木 一郎", 8, 4, false)];
     const c = await newPage(st2);
     await coachLogin(c); await sleep(500);
-    const names = () => c.$$eval("ul li button p.text-sm.font-semibold", (ns) => ns.map((n) => n.innerText).filter((n) => ["山田 太郎", "佐藤 花子", "鈴木 一郎"].includes(n)));
+    const names = () => c.$$eval('ul li button [data-testid="player-name"]', (ns) => ns.map((n) => n.innerText).filter((n) => ["山田 太郎", "佐藤 花子", "鈴木 一郎"].includes(n)));
     ok((await names()).join() === "佐藤 花子,山田 太郎,鈴木 一郎", "最初は PHASE 順 " + (await names()).join());
     await c.select('select[aria-label="並び順"]', "pain"); await sleep(200);
     ok((await names()).join() === "佐藤 花子,鈴木 一郎,山田 太郎", "痛みが高い順に並べ替えられる " + (await names()).join());

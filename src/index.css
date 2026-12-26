@@ -3,12 +3,48 @@
 @tailwind utilities;
 
 /* ------------------------------------------------------------------
+   画面の区切り（v15.63〜）
+   スマホでは、角丸のカードを浮かせずに、白い面を画面の端から端まで敷いて区切る。
+   幅が広いとき（sm 以上）だけ、細い枠で囲む。
+     .card        …… 中身に余白がある面
+     .card-flush  …… 一覧など、中の行が端まで届く面
+     .notice      …… まだ済んでいないことの知らせ（面談など）
+   親は左右 16px（px-4）の余白を持っていること。
+   ------------------------------------------------------------------ */
+@layer components {
+  .card,
+  .card-flush,
+  .notice {
+    @apply -mx-4 border-y border-slate-200 bg-white sm:mx-0 sm:rounded-lg sm:border;
+  }
+  .card,
+  .notice {
+    @apply px-4 py-5 sm:px-5;
+  }
+  .card-flush {
+    @apply overflow-hidden;
+  }
+  .notice {
+    @apply border-yellow-200 bg-yellow-50 py-4;
+  }
+  /* 面の中に入れ子になった面は、二重に区切らない */
+  .card .card {
+    @apply mx-0 border-0 px-0;
+  }
+}
+
+body {
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ------------------------------------------------------------------
    ホーム画面アプリ（PWA）としてiPhoneで開いたときの調整
    ------------------------------------------------------------------ */
 
 /* 画面全体の背景。上端まで濃紺にして、切り欠き（ノッチ）まわりを自然に見せる */
 html {
-  background-color: #0f172a;
+  background-color: #0b1830;
 }
 
 /* ヘッダーを切り欠き・ステータスバーの下に収める */
@@ -25,6 +61,12 @@ html {
 .safe-x {
   padding-left: env(safe-area-inset-left, 0px);
   padding-right: env(safe-area-inset-right, 0px);
+}
+
+/* px-4 と一緒に使う画面（ログイン・管理者など）では、左右 16px の余白を残す */
+.px-4.safe-x {
+  padding-left: max(1rem, env(safe-area-inset-left, 0px));
+  padding-right: max(1rem, env(safe-area-inset-right, 0px));
 }
 
 /* 入力欄をタップしたときにiOSが勝手に拡大するのを防ぐ
