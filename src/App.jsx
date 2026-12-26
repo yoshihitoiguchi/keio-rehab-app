@@ -349,8 +349,9 @@ function errText(err) {
 
 // 画面右上に表示するビルド識別子。
 // デプロイが反映されているかを一目で確認するためのもの。
-const APP_BUILD = "v15.66";
-// 種目の動画の「共通の動画」を書き換えられる組織（v51。ほかの組織の指導者が登録した動画は、その組織にだけ出る）
+const APP_BUILD = "v15.67";
+// 種目の動画の「共通の動画」を書き換えられる組織（v51。ほかの組織の指導者が登録した動画は、その組織にだけ出る）。
+// 新しい組織のひな形でもあるので、管理者画面から削除できない（v61）
 const VIDEO_MASTER_ORG = "keiotf";
 
 // ==================================================================
@@ -2802,7 +2803,7 @@ function OrgManager({ onBack, onEnterOrg }) {
                     >
                       {o.has_coach_password ? "指導者パスワードをリセット" : "指導者パスワードを設定"}
                     </button>
-                    {o.id !== "default" && o.id !== VIDEO_MASTER_ORG && (
+                    {o.id !== VIDEO_MASTER_ORG && (
                       <button
                         onClick={() => handleImportProtocols(o)}
                         className="text-xs text-slate-600 border border-slate-200 rounded-lg px-2.5 py-2 bg-white"
@@ -2810,7 +2811,7 @@ function OrgManager({ onBack, onEnterOrg }) {
                         慶應の新しいプロトコルを取り込む
                       </button>
                     )}
-                    {o.id !== "default" && (
+                    {o.id !== VIDEO_MASTER_ORG && (
                       <button
                         onClick={() => handleDelete(o)}
                         className="text-slate-400 hover:text-red-500 p-2"

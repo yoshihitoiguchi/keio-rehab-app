@@ -1482,6 +1482,33 @@ ok(/段階④（v17）が適用済みのため、③は戻せません/.test((aw
 ok(/段階③（v16）が有効|段階④（v17）が適用済み/.test((await run("supabase_rollback_v15.sql")) || ""), "[④] ④の後は①も戻せない");
 ok(Number((await as(null, "select count(*) as n from players")).rows?.[0]?.n) === 0, "[④] 戻そうとしても、データは匿名キーでは1件も読めないまま");
 
+// ===== v61：default 組織を削除する（ひな形は keiotf だけ） =====
+{
+  const F61 = "supabase_migration_v61_remove_default_org.sql";
+  const n61 = async (q) => Number((await db.query(q)).rows[0].n);
+  const others = async () => n61("select (select count(*) from players where org_id <> 'default') + (select count(*) from protocols where org_id <> 'default') + (select count(*) from exercises where org_id <> 'default') n");
+  await db.exec(`create table if not exists player_exercise_progress (player_id text references players(id) on delete cascade, exercise_id bigint references exercises(id) on delete cascade)`);
+  await db.exec("create table if not exists staff_availability (id bigint generated always as identity primary key, org_id text default 'default' references organizations(id), role text, datetime text)");
+  await db.exec("alter table exercises add constraint exercises_org_id_fkey foreign key (org_id) references organizations(id) not valid"); // 本番と同じ
+  await db.exec("update players set is_demo = false where org_id = 'default'");
+  ok(/デモ以外の選手/.test((await run(F61)) || "") && (await db.exec("rollback"), await n61("select count(*) n from organizations where id = 'default'")) === 1, "[v61] デモ以外の選手がいれば、何も変えずに止まる");
+  await db.exec("update players set is_demo = true where org_id = 'default'");
+  const before = await others();
+  const e61 = await run(F61);
+  if (e61) await db.exec("rollback");
+  ok(!e61, "[v61] 適用 1 回目 " + (e61 || ""));
+  ok(!(await run(F61)), "[v61] 適用 2 回目（冪等）");
+  ok((await n61("select (select count(*) from organizations where id = 'default') + (select count(*) from players where org_id = 'default') + (select count(*) from protocols where org_id = 'default') + (select count(*) from exercises where org_id = 'default') + (select count(*) from app_settings where org_id = 'default') n")) === 0,
+     "[v61] default 組織と、その中のデータが消える");
+  ok(before > 0 && (await others()) === before, "[v61] ほかの組織の選手・プロトコル・種目は変わらない");
+  ok((await n61("select count(*) n from information_schema.columns where table_schema = 'public' and column_default like '%''default''%'")) === 0, "[v61] org_id の既定値 'default' は残らない");
+  ok(/テンプレート/.test((await as(ADMIN, "select public.admin_delete_org('keiotf')")).error || "") && (await n61("select count(*) n from organizations where id = 'keiotf'")) === 1, "[v61] ひな形の keiotf は削除できない");
+  const c61 = one(await as(ADMIN, "select public.admin_create_org('team60','T60','team60-pass','coach60')"));
+  ok(c61?.id === "team60" && (await n61("select count(*) n from protocols where org_id = 'team60'")) === (await n61("select count(*) n from protocols where org_id = 'keiotf'")), "[v61] 新しい組織は、今までどおり慶應の内容で作れる");
+  ok(!(await as(ADMIN, "select public.admin_import_protocols('team60')")).error && !!(await as(ADMIN, "select public.admin_import_protocols('keiotf')")).error, "[v61] 慶應のプロトコルの取り込みも今までどおり");
+  ok(!(await as(ADMIN, "select public.admin_delete_org('team60')")).error && (await n61("select count(*) n from organizations where id = 'team60'")) === 0, "[v61] ひな形以外の組織は、今までどおり削除できる");
+}
+
 // ===== ①を戻す（別の DB で：①のあと③をせずに戻すケース） =====
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -91,7 +91,7 @@ function respond(st, url, method, body) {
   if (p.startsWith("/auth/v1/")) { if (p.endsWith("/logout")) st.logouts = (st.logouts || 0) + 1; return {}; }
   // v59：管理者
   if (p === "/rest/v1/rpc/admin_whoami") return true;
-  if (p === "/rest/v1/rpc/admin_list_orgs") return [{ id: "default", name: "テスト組織", player_count: 1, has_password: true, has_coach_password: true }, { id: "fc-b", name: "とても長い名前のサッカークラブ・ジュニアユース・アカデミー", player_count: 2, has_password: true, has_coach_password: false }];
+  if (p === "/rest/v1/rpc/admin_list_orgs") return [{ id: "default", name: "テスト組織", player_count: 1, has_password: true, has_coach_password: true }, { id: "fc-b", name: "とても長い名前のサッカークラブ・ジュニアユース・アカデミー", player_count: 2, has_password: true, has_coach_password: false }, { id: "keiotf", name: "慶應", player_count: 9, has_password: true, has_coach_password: true }];
   if (p === "/rest/v1/rpc/admin_org_kinds") return [];
   if (p === "/rest/v1/rpc/admin_signup_link_list") return [];
   if (p === "/rest/v1/rpc/admin_enter_org") { st.entered = [...(st.entered || []), json.p_id]; return st.enterFails ? { __status: 403 } : { id: json.p_id, name: json.p_id === "default" ? "テスト組織" : "とても長い名前のサッカークラブ・ジュニアユース・アカデミー" }; }
@@ -1324,7 +1324,8 @@ try {
     const shot = async (n) => { if (process.env.SHOT_DIR) await p.screenshot({ path: process.env.SHOT_DIR + "/" + n + ".png" }); };
     await p.goto(BASE + "#admin", { waitUntil: "networkidle0" });
     await p.type('input[type="email"]', "admin@example.com"); await p.type('input[type="password"]', "pw"); await p.keyboard.press("Enter"); await sleep(1000);
-    ok((await p.$$('[data-testid^="org-enter-"]')).length === 2 && (await noOverflow(p)), "すべての組織に「指導者画面を開く」が出る");
+    ok((await p.$$('[data-testid^="org-enter-"]')).length === 3 && (await noOverflow(p)), "すべての組織に「指導者画面を開く」が出る");
+    ok(!(await p.$('button[aria-label="慶應を削除"]')) && !!(await p.$('button[aria-label^="とても長い名前"][aria-label$="を削除"]')), "ひな形の慶應には削除のボタンを出さない（v61）");
     await shot("admin-orgs");
     await p.click('[data-testid="org-enter-fc-b"]'); await sleep(1500);
     const t = await text(p);
