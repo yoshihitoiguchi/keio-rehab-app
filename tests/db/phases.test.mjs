@@ -1368,6 +1368,36 @@ ok(!(await run("supabase_migration_v55_youth_no_consent_gate.sql")), "[v55] 適�
 ok(!(await run("supabase_migration_v55_youth_no_consent_gate.sql")), "[v55] 適用 2 回目（冪等）");
 ok(Number((await db.query("select count(*)::int n from pg_trigger where tgname = 'resprint_youth_consent_gate'")).rows[0].n) === 0, "[v55] 同意のトリガーが外れている");
 
+// ===== v59：管理者が、組織の一覧から各組織の指導者画面に入る =====
+{
+  ok(!(await run("supabase_migration_v59_admin_enter_org.sql")), "[v59] 適用 1 回目");
+  ok(!(await run("supabase_migration_v59_admin_enter_org.sql")), "[v59] 適用 2 回目（冪等）");
+  await db.exec("insert into players (id, org_id, name, pin) values ('v59-k','keiotf','K','1111'),('v59-b','comm-b','B','2222') on conflict do nothing");
+  await db.query("delete from org_memberships where user_id = $1", [ADMIN]);
+  const seen = async (u) => (await as(u, "select distinct org_id from players order by 1")).rows.map((r) => r.org_id).join();
+  const hours = async (u, o) => Number((await db.query("select extract(epoch from expires_at - now()) / 3600 h from org_memberships where user_id = $1 and org_id = $2", [u, o])).rows[0]?.h);
+  ok((await seen(ADMIN)) === "", "[v59] 入る前は、管理者にも選手は見えない");
+  ok(one(await as(ADMIN, "select public.admin_enter_org('keiotf')"))?.id === "keiotf" && (await seen(ADMIN)) === "keiotf", "[v59] 管理者はパスワードなしで組織に入り、その組織の選手だけが見える");
+  ok(one(await as(ADMIN, "select public.admin_enter_org('comm-b')"))?.id === "comm-b" && (await seen(ADMIN)) === "comm-b", "[v59] ほかの組織に入ると、前の組織は見えなくなる");
+  const h1 = await hours(ADMIN, "comm-b");
+  ok(h1 > 11.9 && h1 <= 12.01, "[v59] 期限は12時間");
+  ok(one(await as(ADMIN, "select public.org_renew('comm-b')")) === true && (await hours(ADMIN, "comm-b")) <= 12.01, "[v59] 管理者の延長は12時間まで");
+  ok(one(await as(ADMIN, "select public.org_renew('keiotf')")) === false, "[v59] 入っていない組織は延長できない");
+  await as(U4, "select public.org_login('comm-b','comm-b-newpass')");
+  ok(one(await as(U4, "select public.org_renew('comm-b')")) === true && (await hours(U4, "comm-b")) > 700, "[v59] 管理者以外の延長は今までどおり30日");
+  ok(!!(await as(U4, "select public.admin_enter_org('keiotf')")).error && !(await seen(U4)).includes("keiotf"), "[v59] 管理者でなければ、ほかの組織に入れない");
+  ok(!!(await as(null, "select public.admin_enter_org('keiotf')")).error, "[v59] 匿名キーだけでは使えない");
+  ok(!!(await as(ADMIN, "select public.admin_enter_org('no-such-org')")).error, "[v59] ない組織には入れない");
+  ok(one(await as(ADMIN, "select public.exercise_video_set('comm-b','','Vid59','https://youtu.be/v59')")) === true
+     && (await db.query("select org_id from exercise_videos where name = 'Vid59'")).rows.map((r) => r.org_id).join() === "comm-b", "[v59] 管理者が組織の中で登録した動画は、その組織だけの動画になる");
+  ok(!!(await as(U4, "select public.exercise_video_set('comm-b','wrong','Vid59','https://youtu.be/x')")).error, "[v59] 管理者以外は、今までどおり指導者パスワードが要る");
+  await as(ADMIN, "select public.org_leave('comm-b')");
+  ok((await seen(ADMIN)) === "", "[v59] 抜けると、選手は見えなくなる");
+  ok(one(await as(ADMIN, "select public.exercise_video_set(null, null, 'Vid59', 'https://youtu.be/all')")) === true
+     && (await db.query("select count(*)::int n from exercise_videos where name = 'Vid59' and org_id is null")).rows[0].n === 1, "[v59] 組織に入っていない管理者は、今までどおり共通の動画を変えられる");
+  await db.exec("delete from exercise_videos where name = 'Vid59'; delete from players where id in ('v59-k','v59-b')");
+}
+
 // ===== ④ finalize =====
 ok(!(await run("supabase_migration_v17_finalize.sql")), "[④] v17_finalize の実行 1 回目");
 ok(!(await run("supabase_migration_v17_finalize.sql")), "[④] v17_finalize の実行 2 回目（冪等）");

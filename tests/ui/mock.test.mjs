@@ -87,9 +87,17 @@ function respond(st, url, method, body) {
   try { json = body ? JSON.parse(body) : null; } catch { json = null; } // 写真・動画の本体は JSON ではない
   if (method !== "GET" && !p.startsWith("/auth/") && !p.includes("/rpc/")) (method === "POST" ? st.posts : st.patches).push({ p, q: u.search, b: json });
   if (p === "/auth/v1/signup") return { access_token: "t", refresh_token: "r", expires_in: 3600, user: { id: "00000000-0000-0000-0000-000000000001", is_anonymous: true } };
-  if (p.startsWith("/auth/v1/")) return {};
+  if (p === "/auth/v1/token" && u.search.includes("password")) return { access_token: "adm", refresh_token: "radm", expires_in: 3600, user: { id: "00000000-0000-0000-0000-0000000000ad", is_anonymous: false } };
+  if (p.startsWith("/auth/v1/")) { if (p.endsWith("/logout")) st.logouts = (st.logouts || 0) + 1; return {}; }
+  // v59：管理者
+  if (p === "/rest/v1/rpc/admin_whoami") return true;
+  if (p === "/rest/v1/rpc/admin_list_orgs") return [{ id: "default", name: "テスト組織", player_count: 1, has_password: true, has_coach_password: true }, { id: "fc-b", name: "とても長い名前のサッカークラブ・ジュニアユース・アカデミー", player_count: 2, has_password: true, has_coach_password: false }];
+  if (p === "/rest/v1/rpc/admin_org_kinds") return [];
+  if (p === "/rest/v1/rpc/admin_signup_link_list") return [];
+  if (p === "/rest/v1/rpc/admin_enter_org") { st.entered = [...(st.entered || []), json.p_id]; return st.enterFails ? { __status: 403 } : { id: json.p_id, name: json.p_id === "default" ? "テスト組織" : "とても長い名前のサッカークラブ・ジュニアユース・アカデミー" }; }
+  if (p === "/rest/v1/rpc/org_leave") { st.left = [...(st.left || []), json.p_org_id]; return null; }
   if (p === "/rest/v1/rpc/org_login") return { id: "default", name: "テスト組織" };
-  if (p === "/rest/v1/rpc/org_renew") return true;
+  if (p === "/rest/v1/rpc/org_renew") return st.renewFails ? false : true;
   if (p === "/rest/v1/rpc/signup_check") return st.signupCheck || { ok: true, expires_at: iso(new Date(Date.now() + 86400000)) };
   if (p === "/rest/v1/rpc/signup_create_org") { st.signupArgs = json; return { id: json.p_id, name: json.p_name, copied: { protocols: 2, exercises: 62 }, coach_password_set: true }; }
   if (p.startsWith("/storage/v1/object/sign/attachments/")) return { signedURL: "/object/sign/attachments/" + p.split("/sign/attachments/")[1] + "?token=t" };
@@ -1189,6 +1197,38 @@ try {
     await p2.goto(BASE + "/#signup=0123456789abcdef0123456789abcdef", { waitUntil: "networkidle0" }); await sleep(800);
     ok((await text(p2)).includes("このリンクはすでに使われています"), "使用済みのリンクはその旨が出る");
     await p2.close();
+  });
+
+  await step("管理者：組織の一覧から指導者画面に入る（v59）", async () => {
+    const st = makeState({ injuryDaysAgo: 20 });
+    // ホーム画面への追加・通知の案内を飛ばさない設定でも、管理者には出ない
+    const p = await newPage(st, { skipInstall: false, skipNotify: false });
+    const shot = async (n) => { if (process.env.SHOT_DIR) await p.screenshot({ path: process.env.SHOT_DIR + "/" + n + ".png" }); };
+    await p.goto(BASE + "#admin", { waitUntil: "networkidle0" });
+    await p.type('input[type="email"]', "admin@example.com"); await p.type('input[type="password"]', "pw"); await p.keyboard.press("Enter"); await sleep(1000);
+    ok((await p.$$('[data-testid^="org-enter-"]')).length === 2 && (await noOverflow(p)), "すべての組織に「指導者画面を開く」が出る");
+    await shot("admin-orgs");
+    await p.click('[data-testid="org-enter-fc-b"]'); await sleep(1500);
+    const t = await text(p);
+    ok(st.entered?.join() === "fc-b" && t.includes("山田 太郎") && !(await p.$('input[type="password"]')), "1回押すだけで、パスワードなしで指導者画面が開く");
+    ok((await p.$eval('[data-testid="admin-org-name"]', (e) => e.innerText)).includes("サッカークラブ") && (await noOverflow(p)), "どの組織を開いているかが出て、横にはみ出さない");
+    ok(!t.includes("ホーム画面に追加してください") && !t.includes("通知をオンにしてください"), "管理者にはホーム画面への追加・通知の案内を出さない");
+    ok((await p.evaluate(() => localStorage.getItem("resprint.org") + "/" + localStorage.getItem("resprint.auth"))) === "null/null", "組織・管理者のログインを端末に保存しない");
+    await shot("admin-in-org");
+    await p.click('[data-testid="admin-back"]'); await sleep(1000);
+    ok(st.left?.join() === "fc-b" && !st.logouts && !!(await p.$('[data-testid="org-enter-default"]')), "「組織の一覧に戻る」で、ログインし直さずに一覧へ戻る");
+    await p.click('[data-testid="org-enter-default"]'); await sleep(1500);
+    ok(st.entered.join() === "fc-b,default" && (await text(p)).includes("テスト組織"), "続けて別の組織を開ける");
+    st.renewFails = true;
+    await p.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))); await sleep(800);
+    ok(!!(await p.$('[data-testid="org-enter-default"]')), "期限が切れていたら、組織の一覧に戻る");
+    st.enterFails = true;
+    await p.click('[data-testid="org-enter-default"]'); await sleep(800);
+    ok((await text(p)).includes("開けませんでした") && !!(await p.$('[data-testid="org-enter-default"]')), "入れなかったときは一覧のまま理由が出る");
+    await clickText(p, "管理者をログアウト"); await sleep(800);
+    ok(!!(await p.$('input[autocomplete="username"]')) && !(await p.$('[data-testid="org-enter-default"]')), "管理者をログアウトするとログイン画面に戻る");
+    ok(p.errs.length === 0, "例外なし " + p.errs.join("|"));
+    await p.close();
   });
 
   await step("表記の統一", async () => {
