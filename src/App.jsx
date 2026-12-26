@@ -373,7 +373,7 @@ function errText(err) {
 
 // 画面右上に表示するビルド識別子。
 // デプロイが反映されているかを一目で確認するためのもの。
-const APP_BUILD = "v15.61";
+const APP_BUILD = "v15.62";
 // 種目の動画の「共通の動画」を書き換えられる組織（v51。ほかの組織の指導者が登録した動画は、その組織にだけ出る）
 const VIDEO_MASTER_ORG = "keiotf";
 
@@ -1440,11 +1440,15 @@ function RehabApp() {
   // v14 以前に保存されたもの（サーバー側のログイン状態がない）は使わず、ログインし直してもらう。
   const [org, setOrgState] = useState(() =>
     hasAuthSession() && currentAuth()?.isAnonymous ? readSession(ORG_SESSION_KEY) : null
-  ); // { id, name } | null
+  ); // { id, name, asAdmin? } | null。asAdmin：管理者画面から入った（v15.62）。端末には保存しない
   const setOrg = (next) => {
-    writeSession(ORG_SESSION_KEY, next ? { id: next.id, name: next.name } : null);
+    writeSession(ORG_SESSION_KEY, next && !next.asAdmin ? { id: next.id, name: next.name } : null);
     setOrgState(next);
   };
+
+  // 最初の描画で登録した処理（ログイン切れの検知）からも、いまの状態を見られるように
+  const asAdminRef = React.useRef(false);
+  asAdminRef.current = Boolean(org?.asAdmin);
 
   // 招待リンクで開かれたとき（読み取ったらアドレス欄からは消える）
   const [invite, setInvite] = useState(() => readInviteFromUrl());
@@ -1542,7 +1546,7 @@ function RehabApp() {
 
   // 開くたびにログインの期限（30日）を延ばす。使い続けている限りログインし直しは不要
   useEffect(() => {
-    if (!org) return;
+    if (!org || org.asAdmin) return;
     sbRpc("org_renew", { p_org_id: org.id })
       .then((ok) => {
         if (ok === false) handleSwitchOrg({ skipServer: true }); // 期限切れ・パスワード変更
@@ -1552,6 +1556,27 @@ function RehabApp() {
         // 通信できないときなどは、そのまま使う
       });
   }, [org?.id]);
+
+  // 管理者として入っているとき（v15.62）：選手の一覧を読み、開いている間だけ期限（12時間）を延ばす。
+  // 期限切れ・別のタブでほかの組織に入ったときは、組織の一覧に戻す（空の一覧を見せない）
+  useEffect(() => {
+    if (!org?.asAdmin) return undefined;
+    loadCoachPlayers();
+    const renew = () => {
+      if (document.visibilityState !== "visible") return;
+      sbRpc("org_renew", { p_org_id: org.id })
+        .then((ok) => {
+          if (ok === false) handleSwitchOrg({ skipServer: true });
+        })
+        .catch(() => {});
+    };
+    const timer = setInterval(renew, 10 * 60 * 1000);
+    document.addEventListener("visibilitychange", renew);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", renew);
+    };
+  }, [org?.id, org?.asAdmin]);
 
   // 別の組織の招待リンクで開かれたら、いまの組織から抜けて招待先に入る
   useEffect(() => {
@@ -1629,7 +1654,9 @@ function RehabApp() {
   //   ・メンバー記録を消せなかったときは、匿名ユーザーごと破棄する
   //     （共用端末で、次に使う人に前の組織の権限が残らないように）
   const handleSwitchOrg = ({ skipServer = false } = {}) => {
-    if (!skipServer && org) {
+    if (asAdminRef.current) {
+      // 管理者のログインと、この端末の通知の登録には触らない（leaveAdminOrg が組織から抜ける）
+    } else if (!skipServer && org) {
       // この端末の通知の登録を消してから、組織を抜ける（別の組織に入り直した端末へ通知が行かないように）
       disablePush(sbRpc)
         .catch(() => {})
@@ -1650,6 +1677,20 @@ function RehabApp() {
     setPlayerDirectory([]);
     setPhaseMenus([]);
     setTeamKind({ teamType: "general", guardianEnabled: false });
+  };
+
+  // 管理者画面の組織一覧から、その組織の指導者画面に入る（v15.62）
+  const enterOrgAsAdmin = (next) => {
+    setInvite(null);
+    setCoachAuthed(true);
+    setMode("coach");
+    setOrg({ id: next.id, name: next.name, asAdmin: true });
+  };
+  // 組織から抜けて、管理者画面に戻る（管理者のログインはそのまま）
+  const leaveAdminOrg = async () => {
+    // 抜けられなくても、12時間で切れる・ほかの組織に入ると消える
+    await sbRpc("org_leave", { p_org_id: org.id }).catch(() => {});
+    handleSwitchOrg({ skipServer: true });
   };
 
   if (guardianMode) {
@@ -1691,6 +1732,7 @@ function RehabApp() {
           setInvite(null);
           setOrg(next);
         }}
+        onEnterOrg={enterOrgAsAdmin}
         onGuardian={() => setGuardianMode(true)}
       />
     );
@@ -1719,34 +1761,46 @@ function RehabApp() {
               </span>
             )}
             {loading && <Loader2 size={16} className="animate-spin text-slate-400" />}
-            <div className="flex bg-slate-800 rounded-full p-1 gap-1">
+            {org.asAdmin ? (
               <button
-                onClick={() => handleSwitchMode("player")}
-                className={`px-3 sm:px-4 min-h-[36px] py-1.5 rounded-full text-xs sm:text-sm font-medium whitespace-nowrap transition-colors ${
-                  mode === "player" ? "bg-blue-600 text-white" : "text-slate-300 hover:text-white"
-                }`}
+                onClick={leaveAdminOrg}
+                className="px-3 min-h-[36px] py-1.5 rounded-full bg-slate-800 text-slate-200 hover:text-white text-xs sm:text-sm font-medium whitespace-nowrap flex items-center gap-1.5"
+                data-testid="admin-back"
               >
-                選手
+                <Settings size={14} /> 組織の一覧に戻る
               </button>
-              <button
-                onClick={() => handleSwitchMode("coach")}
-                className={`px-3 sm:px-4 min-h-[36px] py-1.5 rounded-full text-xs sm:text-sm font-medium whitespace-nowrap transition-colors ${
-                  mode === "coach" || mode === "coach-login"
-                    ? "bg-blue-600 text-white"
-                    : "text-slate-300 hover:text-white"
-                }`}
-              >
-                指導者
-              </button>
-            </div>
-            <button
-              onClick={() => handleSwitchOrg()}
-              className="p-2.5 -mr-2 rounded-full text-slate-400 hover:text-white hover:bg-slate-800 flex items-center"
-              title="別の組織に切り替える"
-              aria-label="ログアウトして別の組織に切り替える"
-            >
-              <LogOut size={16} />
-            </button>
+            ) : (
+              <>
+                <div className="flex bg-slate-800 rounded-full p-1 gap-1">
+                  <button
+                    onClick={() => handleSwitchMode("player")}
+                    className={`px-3 sm:px-4 min-h-[36px] py-1.5 rounded-full text-xs sm:text-sm font-medium whitespace-nowrap transition-colors ${
+                      mode === "player" ? "bg-blue-600 text-white" : "text-slate-300 hover:text-white"
+                    }`}
+                  >
+                    選手
+                  </button>
+                  <button
+                    onClick={() => handleSwitchMode("coach")}
+                    className={`px-3 sm:px-4 min-h-[36px] py-1.5 rounded-full text-xs sm:text-sm font-medium whitespace-nowrap transition-colors ${
+                      mode === "coach" || mode === "coach-login"
+                        ? "bg-blue-600 text-white"
+                        : "text-slate-300 hover:text-white"
+                    }`}
+                  >
+                    指導者
+                  </button>
+                </div>
+                <button
+                  onClick={() => handleSwitchOrg()}
+                  className="p-2.5 -mr-2 rounded-full text-slate-400 hover:text-white hover:bg-slate-800 flex items-center"
+                  title="別の組織に切り替える"
+                  aria-label="ログアウトして別の組織に切り替える"
+                >
+                  <LogOut size={16} />
+                </button>
+              </>
+            )}
           </div>
         </div>
       </header>
@@ -1772,10 +1826,11 @@ function RehabApp() {
           <PasswordGate orgId={org.id} onAuthed={handleCoachAuthed} onCancel={() => setMode("player")} />
         )}
 
-        {!loading && mode === "coach" && coachAuthed && <StaffRoleBar />}
+        {!loading && mode === "coach" && coachAuthed && <StaffRoleBar adminOrgName={org.asAdmin ? org.name : null} />}
         {!loading && mode === "coach" && coachAuthed && (
           <CoachDashboard
             orgId={org.id}
+            asAdmin={Boolean(org.asAdmin)}
             masterProtocols={masterProtocols}
             setMasterProtocols={setMasterProtocols}
             coachPlayers={coachPlayers}
@@ -2373,7 +2428,7 @@ function OrgSecretsPanel({ org, data }) {
   );
 }
 
-function OrgManager({ onBack }) {
+function OrgManager({ onBack, onEnterOrg }) {
   const [orgs, setOrgs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [orgId, setOrgId] = useState("");
@@ -2605,6 +2660,21 @@ function OrgManager({ onBack }) {
     }
   };
 
+  // v59：パスワードなしで、その組織の指導者画面に入る
+  const [entering, setEntering] = useState(null);
+  const handleEnter = async (org) => {
+    setError(null);
+    setDone(null);
+    setEntering(org.id);
+    try {
+      onEnterOrg(await sbRpc("admin_enter_org", { p_id: org.id }));
+    } catch (err) {
+      setEntering(null);
+      setError(`開けませんでした: ${errText(err)}`);
+      window.scrollTo(0, 0);
+    }
+  };
+
   const handleDelete = async (org) => {
     setError(null);
     setDone(null);
@@ -2654,91 +2724,6 @@ function OrgManager({ onBack }) {
           </p>
         )}
         {invite && <InviteLinkCard invite={invite} onClose={() => setInvite(null)} />}
-
-        <SignupLinksCard onChanged={load} />
-
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
-          <p className="text-sm font-bold text-slate-700 mb-3 flex items-center gap-1.5">
-            <PlusCircle size={16} className="text-blue-600" /> 組織を追加する
-          </p>
-
-          <label className="text-xs text-slate-500">組織ID（ログインに使います）</label>
-          <input
-            value={orgId}
-            onChange={(e) => setOrgId(e.target.value)}
-            placeholder="例：keio-track"
-            autoCapitalize="none"
-            autoCorrect="off"
-            spellCheck={false}
-            maxLength={40}
-            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm mt-1 mb-1 font-mono"
-          />
-          <p className="text-[10px] text-slate-400 mb-3">
-            半角英数字・ハイフン・アンダースコアで2〜40文字。あとから変更できません。
-          </p>
-
-          <label className="text-xs text-slate-500">組織名（画面に表示されます）</label>
-          <input
-            value={orgName}
-            onChange={(e) => setOrgName(e.target.value)}
-            placeholder="例：慶應義塾大学競走部"
-            maxLength={100}
-            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm mt-1 mb-3"
-          />
-
-          <label className="text-xs text-slate-500">組織パスワード</label>
-          <input
-            type="password"
-            autoComplete="new-password"
-            value={orgPw}
-            onChange={(e) => setOrgPw(e.target.value)}
-            placeholder={`${ORG_PASSWORD_MIN}文字以上`}
-            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm mt-1 mb-3"
-          />
-
-          <label className="text-xs text-slate-500">組織パスワード（確認）</label>
-          <input
-            type="password"
-            autoComplete="new-password"
-            value={orgPwConfirm}
-            onChange={(e) => setOrgPwConfirm(e.target.value)}
-            placeholder="もう一度入力"
-            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm mt-1 mb-4"
-          />
-
-          <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 mb-4">
-            <p className="text-xs font-bold text-amber-800 mb-1">指導者パスワード</p>
-            <p className="text-[11px] text-amber-800/80 leading-relaxed mb-2">
-              指導者モード（選手の医療情報を含む画面）に入るためのパスワードです。組織パスワードとは別のものにして、指導者にだけ伝えてください。
-            </p>
-            <input
-              type="password"
-              autoComplete="new-password"
-              value={coachPw}
-              onChange={(e) => setCoachPw(e.target.value)}
-              placeholder="4文字以上"
-              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm mb-2 bg-white"
-            />
-            <input
-              type="password"
-              autoComplete="new-password"
-              value={coachPwConfirm}
-              onChange={(e) => setCoachPwConfirm(e.target.value)}
-              onKeyDown={(e) => isEnterKey(e) && handleCreate()}
-              placeholder="もう一度入力"
-              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
-            />
-          </div>
-
-          <button
-            onClick={handleCreate}
-            disabled={saving}
-            className="w-full py-2.5 rounded-lg bg-blue-600 text-white text-sm font-bold hover:bg-blue-700 disabled:bg-slate-300 flex items-center justify-center gap-2"
-          >
-            {saving && <Loader2 size={14} className="animate-spin" />}
-            {saving ? "追加中..." : "組織を追加する"}
-          </button>
-        </div>
 
         <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
           <p className="text-sm font-bold text-slate-700 mb-3">
@@ -2830,6 +2815,16 @@ function OrgManager({ onBack }) {
                     )}
                   </div>
                  </div>
+                  <button
+                    onClick={() => handleEnter(o)}
+                    disabled={Boolean(entering)}
+                    className="mt-2 w-full min-h-[44px] rounded-lg bg-blue-600 text-white text-sm font-bold hover:bg-blue-700 disabled:bg-slate-300 flex items-center justify-center gap-2"
+                    aria-label={`${o.name}の指導者画面を開く`}
+                    data-testid={`org-enter-${o.id}`}
+                  >
+                    {entering === o.id && <Loader2 size={14} className="animate-spin" />}
+                    指導者画面を開く
+                  </button>
                   {secrets[o.id] === "loading" && (
                     <p className="mt-2 text-xs text-slate-400 flex items-center gap-2">
                       <Loader2 size={12} className="animate-spin" /> 読み込み中...
@@ -2844,6 +2839,92 @@ function OrgManager({ onBack }) {
             </ul>
           )}
         </div>
+
+        <SignupLinksCard onChanged={load} />
+
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+          <p className="text-sm font-bold text-slate-700 mb-3 flex items-center gap-1.5">
+            <PlusCircle size={16} className="text-blue-600" /> 組織を追加する
+          </p>
+
+          <label className="text-xs text-slate-500">組織ID（ログインに使います）</label>
+          <input
+            value={orgId}
+            onChange={(e) => setOrgId(e.target.value)}
+            placeholder="例：keio-track"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            maxLength={40}
+            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm mt-1 mb-1 font-mono"
+          />
+          <p className="text-[10px] text-slate-400 mb-3">
+            半角英数字・ハイフン・アンダースコアで2〜40文字。あとから変更できません。
+          </p>
+
+          <label className="text-xs text-slate-500">組織名（画面に表示されます）</label>
+          <input
+            value={orgName}
+            onChange={(e) => setOrgName(e.target.value)}
+            placeholder="例：慶應義塾大学競走部"
+            maxLength={100}
+            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm mt-1 mb-3"
+          />
+
+          <label className="text-xs text-slate-500">組織パスワード</label>
+          <input
+            type="password"
+            autoComplete="new-password"
+            value={orgPw}
+            onChange={(e) => setOrgPw(e.target.value)}
+            placeholder={`${ORG_PASSWORD_MIN}文字以上`}
+            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm mt-1 mb-3"
+          />
+
+          <label className="text-xs text-slate-500">組織パスワード（確認）</label>
+          <input
+            type="password"
+            autoComplete="new-password"
+            value={orgPwConfirm}
+            onChange={(e) => setOrgPwConfirm(e.target.value)}
+            placeholder="もう一度入力"
+            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm mt-1 mb-4"
+          />
+
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 mb-4">
+            <p className="text-xs font-bold text-amber-800 mb-1">指導者パスワード</p>
+            <p className="text-[11px] text-amber-800/80 leading-relaxed mb-2">
+              指導者モード（選手の医療情報を含む画面）に入るためのパスワードです。組織パスワードとは別のものにして、指導者にだけ伝えてください。
+            </p>
+            <input
+              type="password"
+              autoComplete="new-password"
+              value={coachPw}
+              onChange={(e) => setCoachPw(e.target.value)}
+              placeholder="4文字以上"
+              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm mb-2 bg-white"
+            />
+            <input
+              type="password"
+              autoComplete="new-password"
+              value={coachPwConfirm}
+              onChange={(e) => setCoachPwConfirm(e.target.value)}
+              onKeyDown={(e) => isEnterKey(e) && handleCreate()}
+              placeholder="もう一度入力"
+              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+            />
+          </div>
+
+          <button
+            onClick={handleCreate}
+            disabled={saving}
+            className="w-full py-2.5 rounded-lg bg-blue-600 text-white text-sm font-bold hover:bg-blue-700 disabled:bg-slate-300 flex items-center justify-center gap-2"
+          >
+            {saving && <Loader2 size={14} className="animate-spin" />}
+            {saving ? "追加中..." : "組織を追加する"}
+          </button>
+        </div>
+
         <TermsEditor />
         <p className="text-center text-[11px] text-slate-400">{APP_BUILD}</p>
       </div>
@@ -3165,9 +3246,13 @@ function InstallGate({ orgId, player, onSkip }) {
   );
 }
 
-function OrgLogin({ onAuthed, invite, onGuardian }) {
+function OrgLogin({ onAuthed, invite, onGuardian, onEnterOrg }) {
   // 'org' | 'admin' | 'admin-panel'。#admin で開いたときは管理者ログインから
-  const [screen, setScreen] = useState(() => (isAdminHash() ? "admin" : "org"));
+  // 管理者のログイン（メモリだけ）が残っているとき＝組織の指導者画面から戻ったときは、管理者画面から
+  const [screen, setScreen] = useState(() => {
+    const auth = currentAuth();
+    return auth && !auth.isAnonymous ? "admin-panel" : isAdminHash() ? "admin" : "org";
+  });
   const [orgCode, setOrgCode] = useState("");
   const [password, setPassword] = useState("");
   const [inviteText, setInviteText] = useState("");
@@ -3268,7 +3353,7 @@ function OrgLogin({ onAuthed, invite, onGuardian }) {
   };
 
   if (screen === "admin-panel") {
-    return <OrgManager onBack={leaveAdmin} />;
+    return <OrgManager onBack={leaveAdmin} onEnterOrg={onEnterOrg} />;
   }
 
   if (screen === "admin") {
@@ -3362,12 +3447,18 @@ function OrgLogin({ onAuthed, invite, onGuardian }) {
 }
 
 // 指導者モードの上部：いまの立場と、その変更
-function StaffRoleBar() {
+function StaffRoleBar({ adminOrgName }) {
   const role = useStaffRole();
   return (
     <div className="bg-white border-b border-slate-200 print:hidden">
       <div className="max-w-6xl lg:max-w-none mx-auto px-3 sm:px-4 lg:px-6 py-1.5 flex items-center justify-end gap-2">
-        <span className="text-xs text-slate-500">立場</span>
+        {adminOrgName && (
+          <p className="mr-auto min-w-0 text-sm font-bold text-slate-800 truncate flex items-center gap-1.5" data-testid="admin-org-name">
+            <Building2 size={14} className="shrink-0 text-slate-500" />
+            <span className="truncate">{adminOrgName}</span>
+          </p>
+        )}
+        <span className="text-xs text-slate-500 shrink-0">立場</span>
         <select
           value={role}
           onChange={(e) => setStaffRole(e.target.value)}
@@ -3857,6 +3948,7 @@ function ChatPanel({ messages, myRole, title, onSend, roleOptions, hideHeader, p
 // ==================================================================
 function CoachDashboard({
   orgId,
+  asAdmin = false,
   masterProtocols,
   setMasterProtocols,
   coachPlayers,
@@ -3869,7 +3961,8 @@ function CoachDashboard({
 }) {
   const [installSkip, setInstallSkip] = useState(() => installSkipped());
   const isYouth = useIsYouth();
-  const [youthGuideSeen, markYouthGuideSeen] = useYouthGuideSeen("staff");
+  const [guideSeen, markYouthGuideSeen] = useYouthGuideSeen("staff");
+  const youthGuideSeen = guideSeen || asAdmin;
   const [youthGuideOpen, setYouthGuideOpen] = useState(false);
   // 画面下のタブ（選手画面と同じ形）。読み込み直しても同じタブに戻る
   const COACH_TAB_KEY = "resprint.coachTab";
@@ -3906,9 +3999,10 @@ function CoachDashboard({
     return () => setIconBadge(0);
   }, [attention]);
   // 通知をオンにしてある端末は、開くたびに登録を最新にする
+  // （管理者として入っているときは、この端末の登録をほかの組織に付け替えないよう触らない）
   useEffect(() => {
-    refreshPush(sbRpc, { orgId, role: "coach" });
-  }, [orgId]);
+    if (!asAdmin) refreshPush(sbRpc, { orgId, role: "coach" });
+  }, [orgId, asAdmin]);
 
   const tabs = [
     { key: "players", label: "選手", icon: Users, badge: attention },
@@ -3938,7 +4032,7 @@ function CoachDashboard({
         />
       )}
       {/* スマホのブラウザで開いているとき：指導者も、まずホーム画面への追加（最優先）。通知の案内はそのあと */}
-      {needsInstall() && !installSkip ? (
+      {asAdmin ? null : needsInstall() && !installSkip ? (
         <InstallGate orgId={orgId} player={null} onSkip={() => setInstallSkip(true)} />
       ) : (
         <NotifyPrompt orgId={orgId} role="coach" />
@@ -3970,7 +4064,7 @@ function CoachDashboard({
       )}
       {subTab === "settings" && (
         <div className="max-w-md mx-auto space-y-5 lg:max-w-none lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-5 lg:items-start">
-          <NotifyToggle orgId={orgId} role="coach" />
+          {!asAdmin && <NotifyToggle orgId={orgId} role="coach" />}
           <MeetingUrlSetting orgId={orgId} />
           <ConditionSettingsCard orgId={orgId} />
           {isYouth && <YouthGuideButton onClick={() => setYouthGuideOpen(true)} />}
