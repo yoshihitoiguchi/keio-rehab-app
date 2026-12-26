@@ -604,8 +604,11 @@ try {
       ok(["0", "5", "10"].every((v) => svgText.includes(v)) && svgText.includes(`${Number(day(-3).slice(5, 7))}/${Number(day(-3).slice(8, 10))}`), "グラフに目盛り（0・5・10）と日付が出る");
       const lines = async () => p.$$eval('svg[aria-label="コンディションの推移"] path', (ps) => ps.length);
       ok((await lines()) === 1, "最初は痛みの線だけを出す");
+      const values = () => p.$$eval('svg[aria-label="コンディションの推移"] [data-value]', (ns) => ns.map((n) => n.textContent).join());
+      ok((await values()) === "4,3,2", "痛みのすべての点に数字が出る " + (await values()));
       await clickText(p, "疲労度", "button"); await sleep(200);
       ok((await lines()) === 2, "ボタンで疲労度の線を足せる");
+      ok((await values()) === "4,3,2,3,3,3", "2項目のときは、日付の下に項目ごとの数字が並ぶ " + (await values()));
       if (process.env.SHOT_DIR) await p.screenshot({ path: process.env.SHOT_DIR + "/trend-player.png", fullPage: true });
       await clickText(p, "疲労度", "button"); await sleep(200);
     }
@@ -712,6 +715,17 @@ try {
     await clickText(pr, "その他", "nav button"); await sleep(700);
     t = await text(pr);
     ok(t.includes("復帰までの記録") && t.includes("35日（受傷から復帰まで）") && t.includes("受傷から復帰まで"), "復帰した選手に、復帰までの記録が出る（受傷から PHASE 10 に入った日まで）");
+    // 14件より長いグラフは、選んだ日の値を下に出す
+    stR.reports = Array.from({ length: 20 }, (_, i) => ({ id: i + 1, player_id: "p-1", date: dayStr(i - 20), vas: i % 10, mental: 3, fatigue: 3, sleep_quality: 7, created_at: iso(new Date(Date.now() + (i - 20) * 86400000)) }));
+    const pl = await newPage(stR);
+    await playerLogin(pl);
+    await clickText(pl, "その他", "nav button"); await sleep(700);
+    const picked = () => pl.$eval('[data-testid="trend-picked"]', (n) => n.innerText.replace(/\s+/g, " "));
+    ok(/痛み 9/.test(await picked()), "全期間のグラフは、いちばん新しい日の値を下に出す " + (await picked()));
+    await pl.click('[aria-label="前の記録"]'); await sleep(100);
+    ok(/痛み 8/.test(await picked()), "前の日に移ると、その日の値に変わる " + (await picked()));
+    ok(await noOverflow(pl) && pl.errs.length === 0, "全期間のグラフ：横にはみ出さない・例外なし " + pl.errs.join("|"));
+    await pl.close();
 
     // 指導者：暗証番号の再設定・申し送りメモ・全員に連絡・書き出し
     const st2 = makeState({ injuryDaysAgo: 3 });
@@ -1844,6 +1858,10 @@ try {
     t = await text(c);
     ok(t.includes("毎日のコンディション") && t.includes("該当する基準") && !!(await c.$('[data-testid="pain-sites"]')), "詳細に今日の記録・該当する基準・痛みの部位が出る");
     ok(!!(await c.$('[data-testid="chart-load"]')) && !!(await c.$('[data-testid="chart-sleep"]')) && !!(await c.$('[data-testid="chart-condition"]')), "睡眠時間・負荷（きつさ×練習時間）・体調のグラフ");
+    {
+      const sleepChart = await c.$eval('[data-testid="chart-sleep"]', (n) => ({ ticks: [...n.querySelectorAll("[data-tick]")].map((x) => x.textContent).join(), values: [...n.querySelectorAll("[data-value]")].map((x) => x.textContent).join(), dates: n.querySelectorAll("[data-date]").length }));
+      ok(sleepChart.ticks === "0,5,10" && sleepChart.values === "5.5" && sleepChart.dates === 7, "睡眠時間のグラフに目盛り・棒ごとの数字・日付が出る " + JSON.stringify(sleepChart));
+    }
     ok((await c.$eval('[data-testid="load-weeks"]', (x) => x.innerText)).includes("直近7日の合計 720"), "負荷の直近7日の合計と、その前の週平均を数字で出す");
     await clickText(c, "痛み", '[data-testid="condition-trends"] button'); await sleep(200);
     ok(!!(await c.$('[data-testid="chart-pain"]')), "ボタンで痛みのグラフを足せる");
