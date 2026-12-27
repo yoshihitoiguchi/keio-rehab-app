@@ -357,7 +357,7 @@ function errText(err) {
 
 // 画面右上に表示するビルド識別子。
 // デプロイが反映されているかを一目で確認するためのもの。
-const APP_BUILD = "v15.84";
+const APP_BUILD = "v15.85";
 // 種目の動画の「共通の動画」を書き換えられる組織（v51。ほかの組織の指導者が登録した動画は、その組織にだけ出る）。
 // 新しい組織のひな形でもあるので、管理者画面から削除できない（v61）
 const VIDEO_MASTER_ORG = "keiotf";
@@ -9596,18 +9596,11 @@ function RemainingToReturn({ player, protocol }) {
   const inPhase = stay ? Math.max(0, dayDiff(toLocalDate(new Date(stay.enteredAt)), new Date())) : 0;
   const avg = Number(stat.avg_days);
   const rest = Math.max(0, Math.round(avg - inPhase));
+  // 日数だけを出す。週数の言い換えと、根拠の細かい文（人数・平均・範囲）は書かない（v15.85。作者の指示。根拠は「その他」の比較のカードで見られる）
   return (
-    <>
-      <p className="text-lg font-bold mb-1">
-        全体復帰（PHASE {last}）まであと約 {rest} 日
-        {rest >= 14 && <span className="text-sm ml-1">（約{Math.round(rest / 7)}週間）</span>}
-      </p>
-      <p className="text-[13px] leading-relaxed">
-        同じ受傷{(classificationLabel(player) || jissLabel(player)) ? `（${classificationLabel(player) || jissLabel(player)}）` : ""}の{stat.sample_size}人は、PHASE{" "}
-        {player.currentPhase} から PHASE {last} まで平均 {avg}日（{stat.min_days}〜{stat.max_days}日）
-        {stat.sample_size < 3 ? "・件数が少ないため参考値" : ""}
-      </p>
-    </>
+    <p className="text-lg font-bold mb-1">
+      全体復帰（PHASE {last}）まであと約 {rest} 日
+    </p>
   );
 }
 
