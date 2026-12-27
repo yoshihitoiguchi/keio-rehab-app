@@ -386,7 +386,8 @@ try {
     await shot("gate-report");
     await clickText(p, "使い方", "nav button"); await sleep(500);
     t = await text(p);
-    ok(t.includes("PHASE は、いまいる場所") && t.includes("PHASE 1 から PHASE 10") && t.includes("GATE は、次の PHASE に進む条件") && t.includes("何をやればいいかわからない日に取り組むトレーニングです") && !t.includes("補助トレーニングも休みます"), "使い方に、PHASE・GATE・補助トレーニングの説明が1つずつ出る");
+    ok(t.includes("PHASE は、復帰までの段階") && t.includes("PHASE 1 から PHASE 10") && t.includes("GATE は、次の PHASE に進む条件") && t.includes("何をやればいいかわからない日に取り組むトレーニングです") && !t.includes("補助トレーニングも休みます"), "使い方に、PHASE・GATE・補助トレーニングの説明が1つずつ出る");
+    ok(["困ったときは SOS", "書きかけでアプリを閉じても", "これまでの PHASE でやってきた種目", "実際の重さ・タイムに換算"].every((x) => t.includes(x)), "使い方に、SOS・書きかけ・種目の並び・重さの換算の説明がある");
     const shots = await p.$$eval('[data-testid="guide-shot"]', (a) => a.map((n) => n.complete && n.naturalWidth > 0));
     ok(shots.length === (await p.$$('[data-testid="guide-title"]')).length && shots.every(Boolean), "使い方のどの項目にも、実際の画面の写真が出る " + shots.length);
     await shot("gate-guide");
@@ -2419,6 +2420,7 @@ try {
       document.activeElement?.blur();
     });
     await sleep(300);
+    await crop(p, "sos", '[data-testid="sos-button"]', '[data-testid="sos-button"]', { top: 20, bottom: 20 });
     await crop(p, "diary", '[data-testid="diary-switch"]', '[aria-label="気分 1"]', { bottom: 24 });
     await clickText(p, "連絡", '[data-testid="diary-switch"] button'); await sleep(600);
     await crop(p, "chat", '[data-testid="diary-switch"]', "text:写真・動画を添付", { bottom: 24 });
