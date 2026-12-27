@@ -383,6 +383,10 @@ try {
     await clickText(p, "練習日誌", "nav button"); await sleep(600);
     ok((await p.$('textarea[placeholder^="やったこと・感じたこと"]')) && !(await text(p)).includes("本音"), "自由記述の欄は「やったこと・感じたこと」");
     await shot("gate-report");
+    await clickText(p, "使い方", "nav button"); await sleep(500);
+    t = await text(p);
+    ok(t.includes("GATE によって復帰を進める") && t.includes("メニューを休む日は補助トレーニング") && t.includes("中止の基準に当てはまる日は、補助トレーニングも休みます"), "使い方に、GATE と補助トレーニングの説明が出る");
+    await shot("gate-guide");
     ok(p.errs.length === 0, "例外なし " + p.errs.join("|"));
   });
 
@@ -484,7 +488,7 @@ try {
     ok((await text(p)).includes("山田 太郎") && p.errs.length === 0, "選手の画面に戻れる・例外なし " + p.errs.join("|"));
   });
 
-  await step("PHASE が進んだときの画面と、指導者のトラック（v15.69）", async () => {
+  await step("PHASE が進んだときの画面と、指導者の怪我人の一覧（v15.69・v15.71）", async () => {
     const st = makeState({ phase: 2, injuryDaysAgo: 3, checks: [0, 1].map((i) => (
       { id: i + 1, player_id: "p-1", phase_number: 2, item_index: i, checker_role: "self", result: true, created_at: iso(now) }
     )) });
@@ -504,14 +508,11 @@ try {
     ));
     const c = await newPage(st2);
     await coachLogin(c);
-    const lap = await c.$eval('[data-testid="team-lap"]', (n) => n.innerText);
-    ok(/怪我人\s*9\s*名/.test(lap) && lap.includes("長宗我部") && lap.includes("+2") && lap.includes("+1"), "トラックに選手の札が並び、同じ場所の選手はまとまる " + lap.replace(/\n/g, " "));
-    await c.$eval('[data-testid="team-lap"]', (n) => n.scrollIntoView({ block: "center" })); await sleep(200);
-    await c.evaluate(() => [...document.querySelectorAll('[data-testid="team-lap"] button')].find((b) => b.innerText.includes("+2")).click()); await sleep(200);
-    ok((await c.$eval('[data-testid="team-lap"]', (n) => n.innerText)).includes("鈴木 蓮"), "まとまった札を押すと、中央に全員の名前が出る");
-    if (process.env.SHOT_DIR) await c.screenshot({ path: process.env.SHOT_DIR + "/team-lap.png" });
-    await clickText(c, "鈴木 蓮", '[data-testid="team-lap"] button'); await sleep(700);
-    ok((await c.$$eval("h3", (hs) => hs.map((h) => h.innerText))).includes("鈴木 蓮"), "名前を押すと、その選手の詳細が開く");
+    const list = await text(c);
+    ok(/怪我人\s*9\s*名/.test(list) && list.includes("長宗我部 元親"), "怪我人の人数と、省略しない名前が一覧に出る");
+    ok(!(await c.$('[data-testid="team-lap"]')) && !list.includes("+2"), "一覧の上に、選手が並ぶトラックを出さない");
+    await clickText(c, "鈴木 蓮", "li button"); await sleep(700);
+    ok((await c.$$eval("h3", (hs) => hs.map((h) => h.innerText))).includes("鈴木 蓮"), "一覧の名前を押すと、その選手の詳細が開く");
     ok((await noOverflow(c)) && c.errs.length === 0, "横にはみ出さない・例外なし " + c.errs.join("|"));
   });
 
