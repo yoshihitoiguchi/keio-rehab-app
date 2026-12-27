@@ -3,7 +3,6 @@ import { SentStamp,
   TrackLap, TrackCorner, LogoMark, Wordmark, MoodFace,
   TrackIcon, BarbellIcon, NoteIcon, TalkIcon, WhistleIcon, MoreIcon, BibIcon, StepsIcon, DateIcon, PlateIcon,
 } from "./brand.jsx";
-import GUIDE_MARKS from "./guide/marks.json";
 import {
   Activity,
   ClipboardList,
@@ -358,7 +357,7 @@ function errText(err) {
 
 // 画面右上に表示するビルド識別子。
 // デプロイが反映されているかを一目で確認するためのもの。
-const APP_BUILD = "v15.80";
+const APP_BUILD = "v15.81";
 // 種目の動画の「共通の動画」を書き換えられる組織（v51。ほかの組織の指導者が登録した動画は、その組織にだけ出る）。
 // 新しい組織のひな形でもあるので、管理者画面から削除できない（v61）
 const VIDEO_MASTER_ORG = "keiotf";
@@ -9116,49 +9115,27 @@ const PLAYER_TAB_DEFS = [
   { key: "more", label: "その他", icon: MoreIcon },
 ];
 
-// 使い方の写真は、実際の画面を撮ったもの（src/guide/*.webp）。写真の上の番号の位置は marks.json。
-// 画面を変えたら `npm run guide:shots` で、写真と番号をまとめて撮り直す
+// 使い方の写真は、実際の画面を撮ったもの（src/guide/*.webp）。画面を変えたら `npm run guide:shots` で撮り直す
 const GUIDE_SHOTS = import.meta.glob("./guide/*.webp", { eager: true, import: "default" });
 
-function GuideMark({ n, className = "", style }) {
-  return (
-    <span
-      style={style}
-      className={`font-num flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-orange-500 pr-0.5 text-[20px] leading-none text-white ${className}`}
-    >
-      {n}
-    </span>
-  );
-}
-
-// 写真の番号と、下の説明の番号をそろえる。bleed は、画面の端から端まで敷く写真（トラック）
+// 写真と、その下の短い説明。番号は付けない（作者の指示 2026-12-27）。bleed は、画面の端から端まで敷く写真（トラック）
 function GuideShot({ name, alt, bleed, notes = [] }) {
-  const src = GUIDE_SHOTS[`./guide/${name}.webp`];
-  const marks = GUIDE_MARKS[name] || [];
   return (
     <>
       <div className={bleed ? "mt-4" : "mt-4 bg-slate-200 px-7 py-6"}>
-        <div className={`relative mx-auto ${bleed ? "" : "max-w-[390px]"}`}>
-          <img src={src} alt={alt} className={`block w-full ${bleed ? "" : "rounded-xl"}`} data-testid="guide-shot" />
-          {marks.map((m, i) => (
-            <GuideMark
-              key={i}
-              n={i + 1}
-              className="absolute -translate-x-1/2 -translate-y-1/2 ring-2 ring-white"
-              style={{ left: `${m.x}%`, top: `${m.y}%` }}
-            />
-          ))}
-        </div>
+        <img
+          src={GUIDE_SHOTS[`./guide/${name}.webp`]}
+          alt={alt}
+          className={`mx-auto block w-full ${bleed ? "" : "max-w-[390px] rounded-xl"}`}
+          data-testid="guide-shot"
+        />
       </div>
       {notes.length > 0 && (
-        <ol className="space-y-3 px-4 pt-5 sm:px-5">
-          {notes.map((t, i) => (
-            <li key={i} className="flex gap-3 text-[15px] leading-7 text-slate-900">
-              <GuideMark n={i + 1} />
-              <span>{t}</span>
-            </li>
+        <div className="space-y-2 px-4 pt-5 text-[15px] leading-7 text-slate-900 sm:px-5">
+          {notes.map((t) => (
+            <p key={t}>{t}</p>
           ))}
-        </ol>
+        </div>
       )}
     </>
   );
@@ -9203,10 +9180,9 @@ function UsageGuideTab({ protocol, onReachEnd }) {
           name="diary"
           alt="練習日誌の画面"
           notes={[
-            "すぐに連絡がほしいときは SOS。指導者に通知が届きます。",
-            "今日のメニューと、気づいたこと。",
-            "見てほしい動きは、写真か動画で。",
-            "疲労・睡眠・気分は、選ぶだけです。",
+            "今日のメニューと、気づいたことを書きます。疲労・睡眠・気分は、選ぶだけです。",
+            "見てほしい動きは、写真か動画を付けます。",
+            "すぐに連絡がほしいときは、SOS を押すと指導者に通知が届きます。",
           ]}
         />
       </GuideSection>
@@ -9215,7 +9191,7 @@ function UsageGuideTab({ protocol, onReachEnd }) {
         <GuideShot
           name="chat"
           alt="指導者とのチャットの画面"
-          notes={["練習日誌の上の「連絡」を押すと、チャットに切り替わります。", "写真や動画も送れます。"]}
+          notes={["練習日誌の上の「連絡」を押すと、チャットに切り替わります。写真や動画も送れます。"]}
         />
       </GuideSection>
 
@@ -9234,7 +9210,7 @@ function UsageGuideTab({ protocol, onReachEnd }) {
             <GuideShot
               name="gate"
               alt="GATE の条件の画面"
-              notes={["条件ができるようになったら「できた」を押します。", "全部そろうと、次の PHASE へ進めます。"]}
+              notes={["条件ができるようになったら「できた」を押します。全部そろうと、次の PHASE へ進めます。"]}
             />
           </GuideSection>
 
@@ -9242,7 +9218,7 @@ function UsageGuideTab({ protocol, onReachEnd }) {
             <GuideShot
               name="support"
               alt="補助トレーニングの種目の画面"
-              notes={["やり方を動画で確かめます。", "終わったら「やった」を押します。", "負荷の段階です。緑が、いまのところ。"]}
+              notes={["「動きを見る」で、やり方を動画で確かめます。終わったら「やった」を押します。", "緑の線は、いまの負荷の段階です。"]}
             />
           </GuideSection>
         </>
