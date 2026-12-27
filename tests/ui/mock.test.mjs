@@ -168,9 +168,9 @@ function respond(st, url, method, body) {
   if (p === "/rest/v1/rpc/guardian_nutrition_videos") return JSON.stringify([{ title: "朝ごはん", url: "https://www.youtube.com/watch?v=abc" }]);
   if (p === "/rest/v1/rpc/guardian_send") { st.gmsgs = [...(st.gmsgs || []), { id: 800, sender: "guardian", guardian_name: "母", content: json.p_content, created_at: iso(new Date()) }]; return { id: 800 }; }
   if (p === "/rest/v1/rpc/guardian_consult_request") { st.gconsult = json; return { id: 1 }; }
-  if (p === "/rest/v1/protocols") return [protocol, otherProtocol, adductorProtocol];
+  if (p === "/rest/v1/protocols") return st.protocolRows || [protocol, otherProtocol, adductorProtocol];
   if (p === "/rest/v1/player_directory") return [{ id: "p-1", name: "山田 太郎" }];
-  if (p === "/rest/v1/exercises") return exercises.map((e) => ({ ...e, org_id: "default", protocol_id: st.protocolId }));
+  if (p === "/rest/v1/exercises") return (st.exerciseRows || exercises).map((e) => ({ ...e, org_id: "default", protocol_id: st.protocolId }));
   if (p === "/rest/v1/exercise_videos") return Object.entries(st.videos || {}).map(([name, video_url]) => ({ name, video_url }));
   if (p === "/rest/v1/rpc/same_injury_remaining_days") { st.remainArgs = json; return st.remaining === undefined ? { __status: 404 } : st.remaining; }
   if (p === "/rest/v1/rpc/same_injury_return_days") { st.returnArgs = json; return st.returnDays === undefined ? { __status: 404 } : st.returnDays; }
@@ -377,7 +377,7 @@ try {
     ok(await p.$$eval("#gate-panel button", (a) => a.some((n) => n.innerText.includes("次のPHASEへ進む") && !n.disabled)) && !(st.logs || []).length, "補助トレーニングの記録がなくても、次の PHASE へ進むボタンが押せる");
     await clickText(p, "補助トレ", "nav button"); await sleep(900);
     t = await text(p);
-    ok(t.includes("補助トレーニング（PHASE 5時点）") && t.includes("という日に取り組むトレーニングです") && !t.includes("GATE種目外"), "補助トレーニングの画面に、どんな日に取り組むかが出る");
+    ok(t.includes("補助トレーニング（PHASE 5時点）") && t.includes("何をやればいいかわからない日に取り組むトレーニングです") && !t.includes("GATE種目外"), "補助トレーニングの画面に、どんな日に取り組むかが出る");
     ok(await noOverflow(p), "横にはみ出さない");
     await shot("gate-hojo");
     await clickText(p, "練習日誌", "nav button"); await sleep(600);
@@ -385,7 +385,9 @@ try {
     await shot("gate-report");
     await clickText(p, "使い方", "nav button"); await sleep(500);
     t = await text(p);
-    ok(t.includes("GATE によって復帰を進める") && t.includes("メニューを休む日は補助トレーニング") && t.includes("という日に取り組むトレーニングです") && !t.includes("補助トレーニングも休みます"), "使い方に、GATE と補助トレーニングの説明が出る");
+    ok(t.includes("PHASE は復帰までの段階") && t.includes("PHASE 1 から PHASE 10") && t.includes("GATE は次の PHASE に進む条件") && t.includes("何をやればいいかわからない日に取り組むトレーニングです") && !t.includes("補助トレーニングも休みます"), "使い方に、PHASE・GATE・補助トレーニングの説明が1つずつ出る");
+    const shots = await p.$$eval('[data-testid="guide-shot"]', (a) => a.map((n) => n.complete && n.naturalWidth > 0));
+    ok(shots.length === (await p.$$('[data-testid="guide-title"]')).length && shots.every(Boolean), "使い方のどの項目にも、実際の画面の写真が出る " + shots.length);
     await shot("gate-guide");
     ok(p.errs.length === 0, "例外なし " + p.errs.join("|"));
   });
@@ -534,7 +536,7 @@ try {
     let t = await text(p);
     ok(t.includes("練習日誌を記録する") && !t.includes("Strength / Eccentric") && !t.includes("続ける"), "使い方タブ：設定のないプロトコルの選手には、続ける種目の説明が出ない");
     const nums = await p.$$eval('[data-testid="guide-title"]', (a) => a.map((n) => n.innerText.trim().split(".")[0]));
-    ok(nums.join() === "1,2,3,4,5,6,7,8", "使い方の番号は 1〜8 で続く " + nums.join());
+    ok(nums.join() === "1,2,3,4,5,6,7,8,9", "使い方の番号は 1〜9 で続く " + nums.join());
     await clickText(p, "ホーム", "nav button"); await sleep(500);
     t = await text(p);
     ok(!t.includes("Strength / Eccentric") && !t.includes("から最後まで続ける") && !t.includes("ことを確認しました"), "ホーム：案内・ロードマップの2本目の線・確認のチェックが出ない");
@@ -2315,6 +2317,58 @@ try {
     await coachLogin(c); await sleep(400);
     ok(!(await c.$('[data-testid="youth-team-list"]')) && !!(await c.$('[data-testid="list-injured"]')), "一般チームの指導者の一覧は今まで（怪我人／怪我をしていない人）のまま");
     await c.close();
+  });
+
+  // 使い方タブの写真を撮り直す（npm run guide:shots。ふだんのテストでは動かさない）
+  if (process.env.GUIDE_DIR) await step("使い方の写真", async () => {
+    const conditions = ["Double-leg Roman Chair Full ROM・+10%BW 8〜10回×3set", "Bilateral RDL 6〜10回×3setを高い努力度で実施可能（できたらウエイト解禁）"];
+    const rows = [{ ...protocol, phases: phases.map((x, i) => (i === 2 ? { title: "両脚Strength", conditions } : { ...x, title: "" })) }];
+    const extra = [{ id: 2, protocol_id: "hs", name: "Double-leg Hip Lift", intro_phase: 1, category: "strength", continues: true, sort_order: 20, prescription: "10回×2→3set" }];
+    const open = async (phase, opt) => {
+      const st = makeState({ phase, injuryDaysAgo: 20 });
+      st.protocolRows = rows; st.exerciseRows = [...exercises, ...extra].sort((a, b) => a.sort_order - b.sort_order);
+      st.checks = [{ id: 1, player_id: "p-1", phase_number: phase, item_index: 0, checker_role: "self", result: true, created_at: iso(now) }];
+      st.messages = [
+        { id: 5, player_id: "p-1", sender: "player", content: "フォームを見てください", is_read: true, created_at: iso(now) },
+        { id: 6, player_id: "p-1", sender: "staff", staff_role: "trainer", content: "確認しました！", is_read: true, created_at: iso(now) },
+      ];
+      const p = await newPage(st, opt);
+      await p.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+      await playerLogin(p);
+      return p;
+    };
+    const tab = async (p, label) => { await clickText(p, label, "nav button"); await sleep(900); await p.addStyleTag({ content: "nav{opacity:0!important}" }); };
+    // from の上端から to の下端までを、画面の幅いっぱいで切り取る
+    const crop = async (p, name, from, to, { top = 12, bottom = 12 } = {}) => {
+      const r = await p.evaluate((a, b) => {
+        const find = (q) => (q.startsWith("text:") ? [...document.querySelectorAll("body *")].find((n) => n.innerText?.includes(q.slice(5)) && ![...n.children].some((c) => c.innerText?.includes(q.slice(5)))) : document.querySelector(q));
+        const x = find(a), y = find(b);
+        if (!x || !y) throw new Error("写真の範囲が見つからない: " + a + " / " + b);
+        return { y: x.getBoundingClientRect().top + window.scrollY, end: y.getBoundingClientRect().bottom + window.scrollY };
+      }, from, to);
+      const y = Math.max(0, r.y - top);
+      await p.screenshot({ path: `${process.env.GUIDE_DIR}/${name}.webp`, type: "webp", quality: 82, clip: { x: 0, y, width: 390, height: r.end - y + bottom }, captureBeyondViewport: true });
+      ok(r.end > r.y, `写真 ${name}（高さ ${Math.round(r.end - y + bottom)}）`);
+    };
+    const p = await open(3);
+    await tab(p, "ホーム");
+    await crop(p, "phase", '[data-testid="phase-track"]', '[data-testid="phase-track"]');
+    await crop(p, "gate", "#gate-panel h4", "#gate-panel .divide-y > div:last-child");
+    await tab(p, "補助トレ");
+    await crop(p, "support", "text:補助トレーニング（", "text:PHASE 3 導入・", { bottom: 52 });
+    await tab(p, "練習日誌");
+    await crop(p, "sos", '[data-testid="sos-button"]', '[data-testid="sos-button"]');
+    await crop(p, "diary", '[data-testid="daily-record-form"]', '[aria-label="気分 1"]');
+    await tab(p, "連絡・面談");
+    await crop(p, "chat", "text:フォームを見てください", "text:確認しました！");
+    await crop(p, "meeting", "text:面談を申し込む", "button.w-full.border-slate-300");
+    await tab(p, "その他");
+    await crop(p, "injury", "text:受傷日", "text:日経過しています", { bottom: 4 });
+    const q = await open(5);
+    await tab(q, "補助トレ");
+    await crop(q, "continue", "text:Bilateral RDL", "text:次のステップ：");
+    const n = await open(5, { skipNotify: false });
+    await crop(n, "notify", "text:通知をオンにしてください", "text:通知を受け取る", { top: 24, bottom: 6 });
   });
 } finally {
   try { await browser?.close(); } catch {}
