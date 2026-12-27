@@ -358,7 +358,7 @@ function errText(err) {
 
 // 画面右上に表示するビルド識別子。
 // デプロイが反映されているかを一目で確認するためのもの。
-const APP_BUILD = "v15.78";
+const APP_BUILD = "v15.79";
 // 種目の動画の「共通の動画」を書き換えられる組織（v51。ほかの組織の指導者が登録した動画は、その組織にだけ出る）。
 // 新しい組織のひな形でもあるので、管理者画面から削除できない（v61）
 const VIDEO_MASTER_ORG = "keiotf";
@@ -3928,6 +3928,22 @@ function QuickReplies({ orgId, onPick }) {
   );
 }
 
+// 文章の中の URL を、押せるリンクにして出す（v15.79）。http(s) だけ。全角の文字と末尾の句読点は URL に含めない
+function LinkText({ text, linkClass = "text-blue-600" }) {
+  return String(text || "")
+    .split(/(https?:\/\/[\x21-\x7e]*[\w/=&#%~+-])/)
+    .map((part, i) => {
+      const href = i % 2 === 1 ? safeHref(part) : undefined;
+      return href ? (
+        <a key={i} href={href} target="_blank" rel="noreferrer" className={`underline underline-offset-2 break-all ${linkClass}`}>
+          {part}
+        </a>
+      ) : (
+        part
+      );
+    });
+}
+
 function ChatPanel({ messages, myRole, title, onSend, roleOptions, hideHeader, playerId, orgId, draftKey, tall }) {
   const [text, setText] = useState(() => (draftKey && readDraft(draftKey)?.text) || "");
   const listRef = React.useRef(null);
@@ -3989,7 +4005,7 @@ function ChatPanel({ messages, myRole, title, onSend, roleOptions, hideHeader, p
                   {CHAT_STAFF_ROLE_LABELS[m.staffRole] || "指導者"}
                 </p>
               )}
-              {m.content}
+              <LinkText text={m.content} linkClass={m.sender === myRole ? "text-white" : "text-blue-600"} />
               {(m.painType || m.videoUrl || m.timestampNote) && (
                 <div
                   className={`mt-1.5 pt-1.5 border-t text-xs space-y-0.5 ${
@@ -4052,8 +4068,8 @@ function ChatPanel({ messages, myRole, title, onSend, roleOptions, hideHeader, p
           送信
         </button>
       </div>
-      {/* 選手の写真・動画は練習日誌に付ける（v15.76。同じ入力を2か所に置かない） */}
-      {playerId && myRole !== "player" && (
+      {/* 写真・動画は、練習日誌にも連絡にも付けられる（v15.79。作者の指示 2026-12-27） */}
+      {playerId && (
         <div className="mt-2">
           <MediaUploadButton
             playerId={playerId}
@@ -9826,10 +9842,10 @@ function DiaryWithDate({ player, ...rest }) {
   return <DailyRecordForm key={past || "today"} player={player} pastDate={past} picker={picker} {...rest} onSaved={onSaved} />;
 }
 
-// 書く欄に灰色で出す例（v15.76。作者の指示「何を書いていいかわからない」「灰色の文字で例を明示する」）。入力内容で変えない
-const DIARY_EXAMPLE = "例）\nジョグ20分、スクワット5回×3セット\n最後のセットで右の太もも裏が張った。\n接地は先週より軽く感じた。";
+// 書く欄に灰色で出す例（文面は作者。v15.79）。入力内容で変えない
+const DIARY_EXAMPLE = "例）\nスプリントドリル\nSled 30m 5本 bw30%\nshuttle100 3本\n\n最初の動き出しはやっぱり微妙に違和感が出るが、温まってきたら痛みはきえる。\n動画添付したので見て欲しいです";
 
-// 日誌に付けた動画のリンク
+// 日誌に付けた動画のリンク（v15.76〜v15.78 で記録した分だけ。いまは本文に貼った URL がリンクになる）
 function DiaryVideoLink({ url }) {
   const href = safeHref(url);
   if (!href) return null;
@@ -9884,12 +9900,12 @@ function DailyRecordForm({ orgId, player, protocol, mode = "self", onSaved, onSo
   const [sessionRpe, setSessionRpe] = useState(start.sessionRpe ?? 5);
   const [painSites, setPainSites] = useState(draft0.painSites ?? {});
   const [painOpen, setPainOpen] = useState(draft0.painOpen ?? Object.keys(draft0.painSites || {}).length > 0);
-  const [honne, setHonne] = useState(draft0.honne ?? "");
+  // v15.78 までの書きかけに動画のリンクが残っていれば、本文の最後に入れる
+  const [honne, setHonne] = useState([draft0.honne, draft0.videoUrl].filter(Boolean).join("\n"));
   // スタンプ（やりきった など）は育成チームだけ（v15.76。作者の指示「大人向けには不要」）
   const withStamps = useIsYouth();
   const [stamp, setStamp] = useState((withStamps && draft0.stamp) || null);
   const [painType, setPainType] = useState(draft0.painType ?? null);
-  const [videoUrl, setVideoUrl] = useState(draft0.videoUrl ?? null); // 動画のリンク。写真・動画のファイルとはどちらか1つ
   // 怪我用（これまでと同じ）
   const [selfCompensation, setSelfCompensation] = useState(draft0.selfCompensation ?? false);
   const [selfSevereSymptom, setSelfSevereSymptom] = useState(draft0.selfSevereSymptom ?? false);
@@ -9910,24 +9926,13 @@ function DailyRecordForm({ orgId, player, protocol, mode = "self", onSaved, onSo
     writeDraft(draftKey, {
       date: pastDate || todayStr(),
       vas, fatigue, sleepQuality, sleepHours, mental, practiceMinutes, sessionRpe,
-      painSites, painOpen, honne, stamp, painType, videoUrl, selfCompensation, selfSevereSymptom, fearLevel, slippingContact, rpe,
+      painSites, painOpen, honne, stamp, painType, selfCompensation, selfSevereSymptom, fearLevel, slippingContact, rpe,
     });
-  }, [vas, fatigue, sleepQuality, sleepHours, mental, practiceMinutes, sessionRpe, painSites, painOpen, honne, stamp, painType, videoUrl,
+  }, [vas, fatigue, sleepQuality, sleepHours, mental, practiceMinutes, sessionRpe, painSites, painOpen, honne, stamp, painType,
       selfCompensation, selfSevereSymptom, fearLevel, slippingContact, rpe]);
 
   // 患部かほかの場所に痛みがあるときだけ、痛みの種類を出す
   const hasPain = (injured && vas > 0) || (items.pain && painOpen);
-  const addVideoLink = async () => {
-    const t = await askText("動画のリンク", { placeholder: "https://", okLabel: "付ける" });
-    if (!t || !t.trim()) return;
-    const href = safeHref(t);
-    if (!href || href.length > 2000) {
-      setError("リンクは https:// から始まるものを入れてください");
-      return;
-    }
-    setError(null);
-    setVideoUrl(href);
-  };
 
   const handleSubmit = async () => {
     setError(null);
@@ -9958,7 +9963,6 @@ function DailyRecordForm({ orgId, player, protocol, mode = "self", onSaved, onSo
       attachment_id: reportMedia?.id ?? null,
       // v63 の列。付けたときだけ送る
       ...(hasPain && painType ? { pain_type: painType } : {}),
-      ...(videoUrl ? { video_url: videoUrl } : {}),
     };
     try {
       const [inserted] = await sbInsert("reports", row);
@@ -9986,7 +9990,6 @@ function DailyRecordForm({ orgId, player, protocol, mode = "self", onSaved, onSo
       setSelfSevereSymptom(false);
       setReportMedia(null);
       setPainType(null);
-      setVideoUrl(null);
     } catch (err) {
       setError(errText(err));
     } finally {
@@ -10025,7 +10028,7 @@ function DailyRecordForm({ orgId, player, protocol, mode = "self", onSaved, onSo
                 id="diary-text"
                 value={honne}
                 onChange={(e) => setHonne(e.target.value)}
-                rows={6}
+                rows={10}
                 placeholder={DIARY_EXAMPLE}
                 className="block w-full rounded-xl border-2 border-slate-900 bg-white px-4 py-3 text-base leading-relaxed placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
@@ -10050,32 +10053,25 @@ function DailyRecordForm({ orgId, player, protocol, mode = "self", onSaved, onSo
           {isSelf && (
             <div className="mt-2" data-testid="diary-media">
               {reportMedia ? (
-                <AttachmentPreview url={reportMedia.url} kind={reportMedia.kind} />
-              ) : videoUrl ? (
-                <DiaryVideoLink url={videoUrl} />
-              ) : (
-                <div className="flex flex-wrap items-center gap-x-4">
-                  <MediaUploadButton
-                    playerId={player.id}
-                    orgId={orgId}
-                    context="report"
-                    contextId={pastDate || todayStr()}
-                    label="写真・動画を付ける"
-                    onUploaded={(m) => setReportMedia(m)}
-                  />
-                  <button type="button" onClick={addVideoLink} className="min-h-[44px] text-[13px] text-slate-600 underline underline-offset-4">
-                    リンクで付ける
+                <>
+                  <AttachmentPreview url={reportMedia.url} kind={reportMedia.kind} />
+                  <button
+                    type="button"
+                    onClick={() => setReportMedia(null)}
+                    className="block min-h-[40px] text-[13px] text-slate-600 underline underline-offset-4"
+                  >
+                    取り消す
                   </button>
-                </div>
-              )}
-              {(reportMedia || videoUrl) && (
-                <button
-                  type="button"
-                  onClick={() => { setReportMedia(null); setVideoUrl(null); }}
-                  className="block min-h-[40px] text-[13px] text-slate-600 underline underline-offset-4"
-                >
-                  取り消す
-                </button>
+                </>
+              ) : (
+                <MediaUploadButton
+                  playerId={player.id}
+                  orgId={orgId}
+                  context="report"
+                  contextId={pastDate || todayStr()}
+                  label="写真・動画を付ける"
+                  onUploaded={(m) => setReportMedia(m)}
+                />
               )}
             </div>
           )}
@@ -12629,7 +12625,7 @@ function ReportThread({ player, viewer, focusReportId = null, focusAt = null }) 
             {!staff && <ReportSummaryLine r={r} />}
             {staff || (r.honne || "").trim() ? (
               <p className={`text-sm whitespace-pre-wrap leading-relaxed mt-0.5 ${(r.honne || "").trim() ? "text-slate-800" : "text-slate-400"}`}>
-                {(r.honne || "").trim() || "文章の記入なし"}
+                {(r.honne || "").trim() ? <LinkText text={r.honne.trim()} /> : "文章の記入なし"}
               </p>
             ) : null}
             {r.painType && (
@@ -12662,7 +12658,7 @@ function ReportThread({ player, viewer, focusReportId = null, focusAt = null }) 
                     </button>
                   )}
                 </div>
-                <p className="text-sm text-slate-800 whitespace-pre-wrap leading-relaxed mt-0.5">{c.body}</p>
+                <p className="text-sm text-slate-800 whitespace-pre-wrap leading-relaxed mt-0.5"><LinkText text={c.body} /></p>
               </div>
             ))}
             {openId === r.id ? (
