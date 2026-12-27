@@ -124,68 +124,6 @@ export function TrackLap({ current, count, continueFrom, from = 0, children }) {
   );
 }
 
-// ログイン画面などの地に敷く、画面からはみ出すトラックのコーナー
-// 指導者用：怪我をしている選手が、復帰までの1周のどこにいるか。
-//   members は [{ id, name, phase, count }]。同じ場所の選手は1つの札にまとめ、押すと中央に名前を並べる
-export function TeamLap({ members, onSelect, children }) {
-  const { lane, lanes } = TRACK;
-  const full = lane * lanes;
-  const [openSlot, setOpenSlot] = useState(null);
-  const SLOTS = 10;
-  const groups = new Map();
-  members.forEach((m) => {
-    // PHASE の数はプロトコルごとに違うので、1周を10に分けた場所にそろえる
-    const slot = Math.min(SLOTS - 1, Math.max(0, Math.floor((((m.phase || 1) - 0.5) / (m.count || SLOTS)) * SLOTS)));
-    groups.set(slot, [...(groups.get(slot) || []), m]);
-  });
-  const shortName = (name) => {
-    const first = String(name).trim().split(/[\s\u3000]+/)[0];
-    return first.length > 4 ? `${first.slice(0, 4)}…` : first;
-  };
-  const opened = openSlot !== null ? groups.get(openSlot) : null;
-  return (
-    <div className="relative text-white" data-testid="team-lap">
-      <svg viewBox="0 0 390 244" className="block w-full" aria-hidden="true">
-        {Array.from({ length: lanes + 1 }, (_, i) => (
-          <path key={i} d={ovalPath(lane * i)} fill="none" stroke="#fff" strokeOpacity="0.55" strokeWidth="1.2" />
-        ))}
-        <line x1={195} y1={TRACK.y + TRACK.h - full} x2={195} y2={TRACK.y + TRACK.h} stroke="#fff" strokeWidth="4" />
-      </svg>
-      {[...groups.entries()].map(([slot, list]) => {
-        const [x, y] = ovalPoint(full / 2, (slot + 0.5) / SLOTS);
-        return (
-          <button
-            key={slot}
-            type="button"
-            onClick={() => (list.length === 1 ? onSelect(list[0].id) : setOpenSlot(openSlot === slot ? null : slot))}
-            aria-expanded={list.length > 1 ? openSlot === slot : undefined}
-            className="absolute flex min-h-[40px] -translate-x-1/2 -translate-y-1/2 items-center"
-            style={{ left: `${(x / 390) * 100}%`, top: `${(y / 244) * 100}%` }}
-          >
-            <span className={`flex items-baseline gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-[13px] font-bold leading-tight ${openSlot === slot ? "bg-slate-900 text-white" : "bg-white text-slate-900"}`}>
-              {shortName(list[0].name)}
-              {list.length > 1 && <span className="font-num text-[17px] leading-none">+{list.length - 1}</span>}
-            </span>
-          </button>
-        );
-      })}
-      <div className="pointer-events-none absolute inset-0 flex items-center justify-center px-[24%] text-center">
-        {opened ? (
-          <div className="pointer-events-auto flex max-h-[110px] flex-wrap justify-center gap-x-3 overflow-y-auto">
-            {opened.map((m) => (
-              <button key={m.id} type="button" onClick={() => onSelect(m.id)} className="min-h-[36px] text-sm font-bold underline underline-offset-4">
-                {m.name}
-              </button>
-            ))}
-          </div>
-        ) : (
-          children
-        )}
-      </div>
-    </div>
-  );
-}
-
 // 日報を送ったあとに押される判子
 export function SentStamp({ date = new Date(), label = "送信済み", size = 92 }) {
   return (
@@ -200,6 +138,7 @@ export function SentStamp({ date = new Date(), label = "送信済み", size = 92
   );
 }
 
+// ログイン画面などの地に敷く、画面からはみ出すトラックのコーナー
 export function TrackCorner({ className = "" }) {
   return (
     <svg viewBox="0 0 400 400" preserveAspectRatio="xMidYMid slice" className={className} aria-hidden="true">
