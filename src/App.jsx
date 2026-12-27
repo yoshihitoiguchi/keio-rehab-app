@@ -357,7 +357,7 @@ function errText(err) {
 
 // 画面右上に表示するビルド識別子。
 // デプロイが反映されているかを一目で確認するためのもの。
-const APP_BUILD = "v15.82";
+const APP_BUILD = "v15.83";
 // 種目の動画の「共通の動画」を書き換えられる組織（v51。ほかの組織の指導者が登録した動画は、その組織にだけ出る）。
 // 新しい組織のひな形でもあるので、管理者画面から削除できない（v61）
 const VIDEO_MASTER_ORG = "keiotf";
@@ -3367,6 +3367,7 @@ function OrgLogin({ onAuthed, invite, onGuardian, onEnterOrg }) {
       if (r.player) {
         // 選手のログインも引き継ぐ（暗証番号の入れ直しは不要）
         writeSession(PLAYER_SESSION_KEY, { orgId: r.org.id, id: r.player.id, name: r.player.name });
+        writeDraft(`resprint.guideSeen.${r.player.id}`, 1); // 使い方は、ブラウザ側で見終わっている
       }
       writeLoginKind(r.staff ? "staff" : null); // 指導者のログインも引き継ぐ（v60）
       setInviteText("");
@@ -9118,123 +9119,145 @@ const PLAYER_TAB_DEFS = [
 // 使い方の写真は、実際の画面を撮ったもの（src/guide/*.webp）。画面を変えたら `npm run guide:shots` で撮り直す
 const GUIDE_SHOTS = import.meta.glob("./guide/*.webp", { eager: true, import: "default" });
 
-// 写真と、その下の短い説明。番号は付けない（作者の指示 2026-12-27）。bleed は、画面の端から端まで敷く写真（トラック）
-function GuideShot({ name, alt, bleed, notes = [] }) {
+// スクロールして見えてきたら、下からすっと出す（1回だけ）。動きを減らす設定の端末・対応していない端末では、最初から出しておく
+function RevealOnScroll({ className = "", children }) {
+  const ref = React.useRef(null);
+  const [shown, setShown] = useState(
+    () => typeof IntersectionObserver === "undefined" || !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+  );
+  useEffect(() => {
+    if (shown || !ref.current) return undefined;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) setShown(true);
+      },
+      { rootMargin: "0px 0px -12% 0px" }
+    );
+    io.observe(ref.current);
+    return () => io.disconnect();
+  }, [shown]);
   return (
-    <>
-      <div className={bleed ? "mt-4" : "mt-4 bg-slate-200 px-7 py-6"}>
-        <img
-          src={GUIDE_SHOTS[`./guide/${name}.webp`]}
-          alt={alt}
-          className={`mx-auto block w-full ${bleed ? "" : "max-w-[390px] rounded-xl"}`}
-          data-testid="guide-shot"
-        />
-      </div>
-      {notes.length > 0 && (
-        <div className="space-y-2 px-4 pt-5 text-[15px] leading-7 text-slate-900 sm:px-5">
-          {notes.map((t) => (
-            <p key={t}>{t}</p>
-          ))}
-        </div>
-      )}
-    </>
+    <div ref={ref} className={`reveal ${shown ? "reveal-in" : ""} ${className}`}>
+      {children}
+    </div>
   );
 }
 
-function GuideSection({ title, tab, lead, foot, children }) {
+// 使い方の1項目。写真は縦長のスマホの画面なので、見出しは縦書きで横に立て、右端のレーンの上に写真を並べる。
+//   title の「|」は、折り返してよい所。番号は付けない（作者の指示 2026-12-27）。パソコンの幅では、説明も写真の横に置く
+function GuideSection({ title, tab, shot, alt, notes }) {
   const t = PLAYER_TAB_DEFS.find((d) => d.key === tab);
   const Icon = t.icon;
   return (
-    <section className="card-flush pb-6 pt-4">
-      <div className="px-4 sm:px-5">
+    <section className="relative grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 pl-4 pr-5 pt-12 lg:grid-cols-[minmax(0,1fr)_auto_auto] lg:gap-x-12 lg:pl-10 lg:pr-14 lg:pt-20">
+      <RevealOnScroll className="flex justify-end lg:col-start-2 lg:row-start-1">
+        <h3 className="guide-title font-bold text-slate-900" data-testid="guide-title">
+          {title.split("|").map((x) => (
+            <span key={x} className="inline-block">{x}</span>
+          ))}
+        </h3>
+      </RevealOnScroll>
+      <RevealOnScroll className="reveal-far lg:col-start-3 lg:row-start-1">
+        <img
+          src={GUIDE_SHOTS[`./guide/${shot}.webp`]}
+          alt={alt}
+          width="780"
+          height="1440"
+          className="block h-auto w-[min(270px,68vw)] rounded-[22px] border-4 border-white shadow-[0_10px_30px_rgba(20,27,51,0.28)] lg:w-[340px]"
+          data-testid="guide-shot"
+        />
+      </RevealOnScroll>
+      <RevealOnScroll className="col-span-2 mr-[60px] pt-6 lg:col-span-1 lg:col-start-1 lg:row-start-1 lg:mr-0 lg:self-end lg:pb-4 lg:pt-0">
         <p className="flex items-center gap-1.5 text-[13px] font-bold text-orange-500">
           <Icon size={18} /> {t.label}
         </p>
-        <h3 className="mt-1 text-[26px] font-bold leading-snug text-slate-900" data-testid="guide-title">{title}</h3>
-        {lead && <p className="mt-2 text-[15px] leading-7 text-slate-900">{lead}</p>}
-      </div>
-      {children}
-      {foot && <p className="px-4 pt-4 text-sm leading-relaxed text-slate-600 sm:px-5">{foot}</p>}
+        <div className="mt-2 space-y-3 text-[15px] leading-7 text-slate-900">
+          {notes.filter(Boolean).map((x) => (
+            <p key={x}>{x}</p>
+          ))}
+        </div>
+      </RevealOnScroll>
     </section>
   );
 }
 
-function UsageGuideTab({ protocol, onReachEnd }) {
-  // 一番下まで読んだら知らせる
-  const endRef = React.useRef(null);
-  useEffect(() => {
-    const el = endRef.current;
-    if (!el || !onReachEnd || typeof IntersectionObserver === "undefined") return undefined;
-    const io = new IntersectionObserver((entries) => {
-      if (entries.some((e) => e.isIntersecting)) onReachEnd();
-    });
-    io.observe(el);
-    return () => io.disconnect();
-  }, []);
+// onStart：初めての選手のとき。最後まで読んで「はじめる」を押すと、アプリの画面に移る
+function UsageGuideTab({ protocol, onStart }) {
   // 「続ける種目」の説明は、その設定を持つプロトコルの選手にだけ出す
   const rule = protocol?.continueRule ?? null;
   return (
     <>
-      <GuideSection title="練習日誌を記録する" tab="report" foot="書きかけでアプリを閉じても、続きから書けます。書けなかった日は、上の日付を選べばあとから書けます。">
-        <GuideShot
-          name="diary"
+      <div className="card-flush relative pb-14 lg:pb-20" data-testid="usage-guide">
+        <div className="guide-lane" aria-hidden="true" />
+        <GuideSection
+          title="練習日誌を記録する"
+          tab="report"
+          shot="diary"
           alt="練習日誌の画面"
           notes={[
             "「今日のメニューと気づき」に、やった練習と感じたことを書きます。",
             "続けて、疲労・睡眠・気分・痛みなどを選んで記録します。",
             "見てほしい動きは、写真か動画を付けます。",
+            "書きかけでアプリを閉じても、続きから書けます。書けなかった日は、上の日付を選べばあとから書けます。",
           ]}
         />
-      </GuideSection>
-
-      <GuideSection title="困ったときは SOS" tab="report">
-        <GuideShot
-          name="sos"
+        <GuideSection
+          title="困ったときは SOS"
+          tab="report"
+          shot="sos"
           alt="練習日誌の SOS ボタン"
           notes={["強い不安や痛みがあるときは、練習日誌の上の SOS を押します。すぐに指導者に伝わります。"]}
         />
-      </GuideSection>
-
-      <GuideSection title="指導者に連絡する" tab="report" foot="返信が来ると、下のタブに赤い数字が付きます。">
-        <GuideShot
-          name="chat"
+        <GuideSection
+          title="指導者に連絡する"
+          tab="report"
+          shot="chat"
           alt="指導者とのチャットの画面"
-          notes={["練習日誌の上の「連絡」を押すと、チャットに切り替わります。写真や動画も送れます。"]}
+          notes={[
+            "練習日誌の上の「連絡」を押すと、チャットに切り替わります。写真や動画も送れます。",
+            "返信が来ると、下のタブに赤い数字が付きます。",
+          ]}
         />
-      </GuideSection>
 
-      {/* PHASE（いまいる段階）と GATE（次へ進む条件）は、混ざらないように1つずつ説明する。怪我をしていない選手には出さない */}
-      {protocol && (
-        <>
-          <GuideSection
-            title="PHASE は、復帰までの段階"
-            tab="home"
-            lead={`復帰までの道のりを、PHASE 1 から PHASE ${phaseCountOf(protocol)} に分けています。ホームのトラックの大きな数字が、いまいる PHASE です。`}
-          >
-            <GuideShot name="phase" alt="ホームのトラック。いまの PHASE が大きな数字で出る" bleed />
-          </GuideSection>
-
-          <GuideSection title="GATE は、次の PHASE に進む条件" tab="home" foot={GATE_ONLY_TEXT}>
-            <GuideShot
-              name="gate"
-              alt="GATE の条件の画面"
-              notes={["ホームに並ぶ条件が GATE です。できるようになったら「できた」を押します。", "全部そろったら「確認して次のPHASEへ進む」を押します。"]}
+        {/* PHASE（いまいる段階）と GATE（次へ進む条件）は、混ざらないように1つずつ説明する。怪我をしていない選手には出さない */}
+        {protocol && (
+          <>
+            <GuideSection
+              title="PHASE は、|復帰までの段階"
+              tab="home"
+              shot="phase"
+              alt="ホームのトラック。いまの PHASE が大きな数字で出る"
+              notes={[
+                `復帰までの道のりを、PHASE 1 から PHASE ${phaseCountOf(protocol)} に分けています。`,
+                "ホームのトラックの大きな数字が、いまいる PHASE です。",
+              ]}
             />
-          </GuideSection>
-
-          <GuideSection title="補助トレーニング" tab="menu" lead={SUPPORT_TEXT}>
-            <GuideShot
-              name="support"
+            <GuideSection
+              title="GATE は、|次の PHASE に進む条件"
+              tab="home"
+              shot="gate"
+              alt="GATE の条件の画面"
+              notes={[
+                "ホームに並ぶ条件が GATE です。できるようになったら「できた」を押します。",
+                "全部そろったら「確認して次のPHASEへ進む」を押します。",
+                GATE_ONLY_TEXT,
+              ]}
+            />
+            <GuideSection
+              title="補助トレーニング"
+              tab="menu"
+              shot="support"
               alt="補助トレーニングの種目の画面"
               notes={[
+                SUPPORT_TEXT,
                 "「動きを見る」で、やり方を動画で確かめます。終わったら「やった」を押します。",
                 "いまの PHASE の種目と、これまでの PHASE でやってきた種目が並びます。緑の線は、いまの負荷の段階です。",
                 "体重や基準タイムを入れると、「+10%BW」「@82%」などが実際の重さ・タイムに換算されます。",
               ]}
             />
-          </GuideSection>
-        </>
-      )}
+          </>
+        )}
+      </div>
 
       {rule && (
         <section className="card">
@@ -9266,8 +9289,11 @@ function UsageGuideTab({ protocol, onReachEnd }) {
         </dl>
       </section>
 
-      {/* ここまで読んだことを知るための目印。スマホのブラウザでは、ここで「ホーム画面に追加」の画面に切り替わる */}
-      <div ref={endRef} className="h-px" aria-hidden="true" />
+      {onStart && (
+        <button type="button" onClick={onStart} className="btn-main" data-testid="guide-start">
+          はじめる
+        </button>
+      )}
     </>
   );
 }
@@ -10241,21 +10267,17 @@ function DailyRecordForm({ orgId, player, protocol, mode = "self", onSaved, onSo
 function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, setSlots, phaseMenus, onLogout }) {
   // 画面下のタブ：'home' | 'menu' | 'report' | 'chat' | 'guide' | 'more'
   // 更新などで読み込み直しても同じタブに戻れるよう、このタブの間だけ覚えておく
-  // この端末で初めてこの選手としてログインしたときは「使い方」を開く
+  // この端末で初めてこの選手としてログインしたときは「使い方」から始まる
   const TAB_KEY = "resprint.playerTab";
   const guideSeenKey = `resprint.guideSeen.${player.id}`;
-  // 初めてこの選手として開いたか（この画面を開いている間は変わらない）
-  const [firstVisit] = useState(() => readDraft(guideSeenKey) === null);
-  // 使い方を一番下まで読んだか／「今回だけブラウザで使う」を選んだか
-  const [guideRead, setGuideRead] = useState(false);
+  // 初めての選手は、使い方を最後まで見て「はじめる」を押すまで、ほかの画面へは進まない。途中で閉じたら、次もここから
+  const [tutorial, setTutorial] = useState(() => readDraft(guideSeenKey) === null);
+  // 「今回だけブラウザで使う」を選んだか
   const [installSkip, setInstallSkip] = useState(() => installSkipped());
-  useEffect(() => {
-    if (firstVisit) writeDraft(guideSeenKey, 1);
-  }, []);
   // 怪我の記録（プロトコル）がない選手：メニュー・PHASE・GATE は出さず、毎日の記録が中心
   const hasProtocol = !!(player.protocolId && protocol);
   const [tab, setTab] = useState(() => {
-    if (firstVisit) return "guide";
+    if (tutorial) return "guide";
     try {
       const t = window.sessionStorage.getItem(TAB_KEY);
       return PLAYER_TAB_DEFS.some((d) => d.key === t) && (hasProtocol || t !== "menu") ? t : "home";
@@ -10779,27 +10801,40 @@ function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, 
       <TermsGate playerId={player.id} />
 
       {tab === "guide" && (
-        <UsageGuideTab protocol={protocol} onReachEnd={() => setGuideRead(true)} />
+        <UsageGuideTab
+          protocol={protocol}
+          onStart={
+            tutorial
+              ? () => {
+                  writeDraft(guideSeenKey, 1);
+                  setTutorial(false);
+                  changeTab("home");
+                }
+              : null
+          }
+        />
       )}
 
       {/* スマホのブラウザで開いているとき：ホーム画面に追加するまで、この画面で止める
-          （初めての選手は、使い方を最後まで読むまでは出さない） */}
-      {needsInstall() && !installSkip && !(firstVisit && tab === "guide" && !guideRead) && (
+          （初めての選手には、使い方を見終わってから出す） */}
+      {needsInstall() && !installSkip && !tutorial && (
         <InstallGate orgId={orgId} player={player} onSkip={() => setInstallSkip(true)} />
       )}
 
       {/* 通知の案内：ホーム画面への追加が済んでいる（または対象外の）端末で、使い方を読んだあとに出す */}
-      {!(needsInstall() && !installSkip) && !(firstVisit && tab === "guide" && !guideRead) && (
+      {!(needsInstall() && !installSkip) && !tutorial && (
         <NotifyPrompt orgId={orgId} role="player" playerId={player.id} />
       )}
 
       {/* 画面下のタブ（親指で届く位置） */}
-      <nav
-        className="fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 print:hidden safe-nav lg:inset-x-auto lg:left-0 lg:top-0 lg:w-52 lg:z-10 lg:bg-white lg:border-t-0 lg:border-r lg:pt-[88px]"
-        aria-label="選手メニュー"
-      >
-        <BottomTabs tabs={TABS} active={tab} onChange={changeTab} />
-      </nav>
+      {!tutorial && (
+        <nav
+          className="fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 print:hidden safe-nav lg:inset-x-auto lg:left-0 lg:top-0 lg:w-52 lg:z-10 lg:bg-white lg:border-t-0 lg:border-r lg:pt-[88px]"
+          aria-label="選手メニュー"
+        >
+          <BottomTabs tabs={TABS} active={tab} onChange={changeTab} />
+        </nav>
+      )}
     </div>
   );
 }

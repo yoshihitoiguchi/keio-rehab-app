@@ -88,6 +88,50 @@
     transform: rotate(-2deg) scale(1.6);
   }
 }
+/* 使い方：スクロールで出てくる動き・縦書きの見出し・右端を通るレーン */
+.reveal {
+  opacity: 0;
+  transform: translateY(24px);
+  transition: opacity 0.6s ease-out, transform 0.7s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.reveal-far {
+  transform: translateY(72px);
+}
+.reveal-in {
+  opacity: 1;
+  transform: none;
+}
+.guide-title {
+  writing-mode: vertical-rl;
+  font-size: 27px;
+  line-height: 1.25;
+  letter-spacing: 0.04em;
+  max-height: 480px;
+}
+.guide-lane {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: 60px;
+  background: repeating-linear-gradient(to right, transparent 0 18px, rgba(255, 255, 255, 0.75) 18px 20px) #d6421f;
+}
+@media (min-width: 1024px) {
+  .guide-title {
+    font-size: 40px;
+    max-height: 620px;
+  }
+  .guide-lane {
+    width: 224px;
+    background: repeating-linear-gradient(to right, transparent 0 54px, rgba(255, 255, 255, 0.75) 54px 57px) #d6421f;
+  }
+}
+@media print {
+  .reveal {
+    opacity: 1;
+    transform: none;
+  }
+}
 /* 押したことが分かるように */
 button:active:not(:disabled) {
   opacity: 0.75;

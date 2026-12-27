@@ -322,6 +322,14 @@ async function coachLogin(p, role = "コーチ") {
   await clickText(p, "はじめて使う方"); await sleep(300);
   await staffRegister(p, { role });
 }
+// 使い方を上から下までスクロールする（スクロールで出てくる写真・説明を全部出す）。start：最後に「はじめる」を押す
+async function readGuide(p, { start = true } = {}) {
+  const h = await p.evaluate(() => document.documentElement.scrollHeight);
+  for (let y = 0; y <= h; y += 500) { await p.evaluate((v) => window.scrollTo(0, v), y); await sleep(90); }
+  await sleep(700);
+  if (start) await finishGuide(p);
+}
+async function finishGuide(p) { await clickText(p, "はじめる"); await sleep(900); }
 const noOverflow = (p) => p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
 // STEP="…" を付けると、名前にその文字を含む確認だけを動かす（失敗した分の再確認用）
 async function step(name, fn) { if (process.env.STEP && !name.includes(process.env.STEP)) return; try { await fn(); } catch (e) { ok(false, `${name}: ${e.message}`); } }
@@ -344,10 +352,23 @@ try {
   await step("選手：タブ・免責文・使い方", async () => {
     const p = await newPage(makeState({ injuryDaysAgo: 3 }), { seenGuide: false });
     await playerLogin(p);
+    ok((await p.$('[data-testid="usage-guide"]')) && !(await p.$("nav")), "初めての選手は使い方から始まり、見終わるまで下のタブは出ない");
+    await p.reload({ waitUntil: "networkidle0" }); await sleep(900);
+    ok((await p.$('[data-testid="guide-start"]')) && !(await p.$("nav")), "途中で閉じても、次に開くとまた使い方から始まる");
+    ok((await p.$$eval('[data-testid="usage-guide"] .reveal', (a) => a.filter((n) => !n.classList.contains("reveal-in")).length)) > 5, "下のほうの写真と説明は、まだ出ていない");
+    await readGuide(p, { start: false });
+    ok((await p.$$(".reveal:not(.reveal-in)")).length === 0, "スクロールすると、写真と説明が全部出てくる");
+    ok(await noOverflow(p), "使い方：横にはみ出さない");
+    await finishGuide(p);
+    ok((await p.$("#gate-panel")) && !(await p.$('[data-testid="usage-guide"]')), "「はじめる」を押すとホームに移る");
+    await p.reload({ waitUntil: "networkidle0" }); await sleep(900);
+    ok((await p.$("nav")) && !(await p.$('[data-testid="usage-guide"]')), "見終わった選手には、次からは出ない");
+    await clickText(p, "使い方", "nav button"); await sleep(400);
+    ok((await p.$('[data-testid="usage-guide"]')) && !(await p.$('[data-testid="guide-start"]')), "使い方は「使い方」のタブからいつでも見返せる");
     const tabs = await p.$$eval("nav button", (a) => a.map((n) => n.innerText.replace(/\d+/g, "").trim()));
     ok(tabs.join("/") === "ホーム/補助トレ/練習日誌/面談/使い方/その他", "選手の下タブが6つ（チャットは「練習日誌」の中）");
     let t = await text(p);
-    ok(t.includes("練習日誌を記録する") && t.includes("Strength / Eccentric は続ける"), "初めてのログインでは「使い方」が開き、続ける種目の説明がある");
+    ok(t.includes("練習日誌を記録する") && t.includes("Strength / Eccentric は続ける"), "使い方に、続ける種目の説明がある");
     for (const [label, want] of [["ホーム", false], ["補助トレ", false], ["練習日誌", false], ["面談", false], ["その他", true]]) {
       await clickText(p, label, "nav button"); await sleep(400);
       ok((await text(p)).includes("このアプリは診断を行いません") === want && (await noOverflow(p)), `「${label}」：免責文は${want ? "出る" : "出ない"}・横にはみ出さない`);
@@ -390,7 +411,13 @@ try {
     ok(["困ったときは SOS", "書きかけでアプリを閉じても", "これまでの PHASE でやってきた種目", "実際の重さ・タイムに換算"].every((x) => t.includes(x)), "使い方に、SOS・書きかけ・種目の並び・重さの換算の説明がある");
     const shots = await p.$$eval('[data-testid="guide-shot"]', (a) => a.map((n) => n.complete && n.naturalWidth > 0));
     ok(shots.length === (await p.$$('[data-testid="guide-title"]')).length && shots.every(Boolean), "使い方のどの項目にも、実際の画面の写真が出る " + shots.length);
+    await readGuide(p, { start: false });
     await shot("gate-guide");
+    await p.setViewport({ width: 1280, height: 800 }); await sleep(900);
+    await readGuide(p, { start: false });
+    ok(await p.$$eval('[data-testid="guide-shot"]', (a) => a.every((n) => { const s = n.closest("section").getBoundingClientRect(), r = n.getBoundingClientRect(); return r.height > r.width * 1.5 && r.left > s.left + s.width / 2; })) && (await noOverflow(p)), "パソコンの幅では、縦長の写真の横に見出しと説明が並ぶ");
+    await shot("gate-guide-pc");
+    await p.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
     ok(p.errs.length === 0, "例外なし " + p.errs.join("|"));
   });
 
@@ -400,15 +427,17 @@ try {
     await playerLogin(p);
     let t = await text(p);
     ok(t.includes("練習日誌を記録する") && !t.includes("ホーム画面に追加してください"), "初めての選手：使い方を読んでいる間は、追加の画面は出ない");
-    await p.evaluate(() => window.scrollTo(0, document.body.scrollHeight)); await sleep(1200);
+    await readGuide(p, { start: false });
+    ok(!(await text(p)).includes("ホーム画面に追加してください"), "一番下までスクロールしても、「はじめる」を押すまでは切り替わらない");
+    await finishGuide(p);
     t = await text(p);
-    ok(t.includes("ホーム画面に追加してください") && t.includes("引き継ぎコードをコピーする"), "使い方を一番下まで読むと、全画面の「ホーム画面に追加してください」に切り替わる");
+    ok(t.includes("ホーム画面に追加してください") && t.includes("引き継ぎコードをコピーする"), "使い方の「はじめる」を押すと、全画面の「ホーム画面に追加してください」に切り替わる");
     ok(t.includes("4815 1623") && st.transferCreated === 1, "iPhone では引き継ぎコードが1回だけ作られて表示される");
     ok(await p.evaluate(() => !document.elementFromPoint(195, 820).closest("nav")), "追加の画面が全体を覆い、下のタブは押せない");
     ok(await noOverflow(p), "横にはみ出さない");
     await clickText(p, "今回だけブラウザで使う"); await sleep(500);
     t = await text(p);
-    ok(!t.includes("ホーム画面に追加してください") && t.includes("練習日誌を記録する"), "「今回だけブラウザで使う」で先へ進める");
+    ok(!t.includes("ホーム画面に追加してください") && !!(await p.$("#gate-panel")), "「今回だけブラウザで使う」で先へ進める");
     await clickText(p, "ホーム", "nav button"); await sleep(400);
     ok(!(await text(p)).includes("あなたの名前") && !(await p.$('input[placeholder^="あなたの名前"]')), "GATE に「あなたの名前」の入力欄は出ない");
     ok(p.errs.length === 0, "例外なし " + p.errs.join("|"));
@@ -419,7 +448,7 @@ try {
     ok((await text(p2)).includes("ホーム画面に追加してください"), "登録済みの選手がスマホのブラウザで開くと、すぐ追加の画面になる");
 
     // ホーム画面のアプリ側：引き継ぎコードを貼ると、組織・選手のログインがそのまま引き継がれる
-    const p3 = await newPage(makeState({ injuryDaysAgo: 3 }));
+    const p3 = await newPage(makeState({ injuryDaysAgo: 3 }), { seenGuide: false });
     await p3.goto(BASE, { waitUntil: "networkidle0" });
     t = await text(p3);
     ok(t.includes("招待リンク・引き継ぎコードで入る") && t.includes("貼り付けて入る"), "ログイン画面に、引き継ぎコードの貼り付け口がある");
@@ -538,6 +567,7 @@ try {
     let t = await text(p);
     ok(t.includes("練習日誌を記録する") && !t.includes("Strength / Eccentric") && !t.includes("続ける"), "使い方タブ：設定のないプロトコルの選手には、続ける種目の説明が出ない");
     ok(!(await p.$('[data-testid="guide-rule"]')), "使い方タブ：設定のないプロトコルでは、続ける種目の見出しも出ない");
+    await finishGuide(p);
     await clickText(p, "ホーム", "nav button"); await sleep(500);
     t = await text(p);
     ok(!t.includes("Strength / Eccentric") && !t.includes("から最後まで続ける") && !t.includes("ことを確認しました"), "ホーム：案内・ロードマップの2本目の線・確認のチェックが出ない");
@@ -554,7 +584,7 @@ try {
     const p = await newPage(st, { seenGuide: false, skipInstall: false, skipNotify: false });
     await playerLogin(p);
     ok(!(await text(p)).includes("通知をオンにしてください"), "使い方を読んでいる間は、通知の案内は出ない");
-    await p.evaluate(() => window.scrollTo(0, document.body.scrollHeight)); await sleep(1200);
+    await finishGuide(p);
     let t = await text(p);
     ok(t.includes("ホーム画面に追加してください") && !t.includes("通知をオンにしてください"), "先に「ホーム画面に追加」の画面が出る（通知の案内はまだ）");
     await clickText(p, "今回だけブラウザで使う"); await sleep(900);
@@ -2389,30 +2419,32 @@ try {
         { id: 6, player_id: "p-1", sender: "staff", staff_role: "trainer", content: "確認しました！", is_read: true, created_at: iso(now) },
       ];
       const p = await newPage(st, opt);
-      await p.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+      await p.setViewport({ width: 390, height: 720, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
       await playerLogin(p);
       return p;
     };
-    const tab = async (p, label) => { await clickText(p, label, "nav button"); await sleep(900); await p.addStyleTag({ content: "nav{opacity:0!important}" }); };
-    // from の上端から to の下端までを、画面の幅いっぱいで切り取る
-    const crop = async (p, name, from, to, { top = 12, bottom = 12 } = {}) => {
-      const r = await p.evaluate((a, b) => {
-        const all = (q) => (q.startsWith("text:") ? [...document.querySelectorAll("body *")].filter((n) => n.innerText?.includes(q.slice(5)) && ![...n.children].some((c) => c.innerText?.includes(q.slice(5)))) : [...document.querySelectorAll(q)]);
-        const box = (q) => { const n = all(q)[0]; if (!n) throw new Error("写真の範囲が見つからない: " + q); return n.getBoundingClientRect(); };
-        return { y: box(a).top + window.scrollY, end: box(b).bottom + window.scrollY };
-      }, from, to);
-      const y = Math.max(0, r.y - top), height = r.end - y + bottom;
-      await p.screenshot({ path: `${process.env.GUIDE_DIR}/${name}.webp`, type: "webp", quality: 82, clip: { x: 0, y, width: 390, height }, captureBeyondViewport: true });
-      ok(r.end > r.y, `写真 ${name}（高さ ${Math.round(height)}）`);
+    const tab = async (p, label) => { await clickText(p, label, "nav button"); await sleep(900); };
+    // スマホの画面をそのまま撮る（縦長。使い方では、どの写真も同じ形で並べる）。from が画面の上から top の所に来るように送ってから撮る
+    const take = async (p, name, from, top) => {
+      const at = await p.evaluate((q, top) => {
+        const all = q.startsWith("text:")
+          ? [...document.querySelectorAll("body *")].filter((n) => n.innerText?.includes(q.slice(5)) && ![...n.children].some((c) => c.innerText?.includes(q.slice(5))))
+          : [...document.querySelectorAll(q)];
+        if (!all[0]) throw new Error("写真に写すものが見つからない: " + q);
+        window.scrollTo(0, all[0].getBoundingClientRect().top + window.scrollY - top);
+        return all[0].getBoundingClientRect().top;
+      }, from, top);
+      await sleep(400);
+      await p.screenshot({ path: `${process.env.GUIDE_DIR}/${name}.webp`, type: "webp", quality: 82 });
+      ok(at >= 0 && at < 720, `写真 ${name}（画面の上から ${Math.round(at)}）`);
     };
     const p = await open(3);
     await tab(p, "ホーム");
-    await crop(p, "phase", '[data-testid="phase-track"]', "text:両脚Strength", { top: 20, bottom: 18 });
+    await take(p, "phase", "body", 0);
     await p.evaluate(() => document.querySelector("#gate-panel label input[type=checkbox]")?.click());
     await sleep(300);
-    await crop(p, "gate", "#gate-panel h4", "text:確認して次のPHASEへ進む", { top: 20, bottom: 24 });
+    await take(p, "gate", "#gate-panel h4", 80);
     await tab(p, "練習日誌");
-    await p.addStyleTag({ content: ".sticky{position:static!important}" });
     await p.evaluate(() => {
       const el = document.querySelector("#diary-text");
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(el, el.placeholder.replace(/^例）\s*/, ""));
@@ -2420,13 +2452,13 @@ try {
       document.activeElement?.blur();
     });
     await sleep(300);
-    await crop(p, "sos", '[data-testid="sos-button"]', '[data-testid="sos-button"]', { top: 20, bottom: 20 });
-    await crop(p, "diary", '[data-testid="diary-switch"]', '[aria-label="気分 1"]', { bottom: 24 });
+    await take(p, "sos", "body", 0);
+    await take(p, "diary", "text:今日のメニューと気づき", 70);
     await clickText(p, "連絡", '[data-testid="diary-switch"] button'); await sleep(600);
-    await crop(p, "chat", '[data-testid="diary-switch"]', "text:写真・動画を添付", { bottom: 24 });
+    await take(p, "chat", "body", 0);
     const q = await open(4);
     await tab(q, "補助トレ");
-    await crop(q, "support", "text:Bilateral RDL", "text:次のステップ：", { top: 24, bottom: 28 });
+    await take(q, "support", "text:Bilateral RDL", 84);
   });
 } finally {
   try { await browser?.close(); } catch {}
