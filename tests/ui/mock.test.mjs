@@ -1867,6 +1867,8 @@ try {
     await clickText(c, "痛み", '[data-testid="condition-trends"] button'); await sleep(200);
     ok(!!(await c.$('[data-testid="chart-pain"]')), "ボタンで痛みのグラフを足せる");
     await c.click('[data-testid="proxy-open"]'); await sleep(300);
+    // 画面下のタブの下に隠れていると、タブを押してしまうため、画面の中央まで送ってから押す
+    await c.$eval('[data-testid="daily-record-form"] [data-testid="condition-buttons"] button', (n) => n.scrollIntoView({ block: "center" })); await sleep(200);
     await c.click('[data-testid="daily-record-form"] [data-testid="condition-buttons"] button'); await sleep(100);
     await c.click('[data-testid="daily-submit"]'); await sleep(1000);
     const proxy = st2.posts.filter((x) => x.p === "/rest/v1/reports").pop()?.b;
@@ -2102,7 +2104,7 @@ try {
     // 怪我として登録：主治医の診断と許可を確かめるまで登録できない
     await clickExact("記録"); await sleep(500);
     await clickText(p, "怪我として登録する"); await sleep(300);
-    ok(await p.$eval('[data-testid="injury-start"] button.w-full.py-2\\.5', (b) => b.disabled).catch(() => null) === true, "主治医の診断と許可を確かめるまで「登録する」は押せない");
+    ok(await p.$eval('[data-testid="injury-start"] button.btn-main', (b) => b.disabled).catch(() => null) === true, "主治医の診断と許可を確かめるまで「登録する」は押せない");
     ok(!!(await p.$('[data-testid="injury-doctor-checks"]')), "主治医の診断・運動療法の許可の確認が出る");
     ok(await noOverflow(p) && p.errs.length === 0, "横にはみ出さない・例外なし " + p.errs.join("|"));
     await p.close();

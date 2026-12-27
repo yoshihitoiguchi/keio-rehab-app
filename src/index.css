@@ -1,36 +1,127 @@
+/* 書体：太字は LINE Seed JP、数字とロゴは Sofia Sans Extra Condensed（どちらも OFL。アプリに同梱） */
+@import "@fontsource/line-seed-jp/800.css";
+@import "@fontsource/sofia-sans-extra-condensed/900-italic.css";
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 /* ------------------------------------------------------------------
-   画面の区切り（v15.63〜）
-   スマホでは、角丸のカードを浮かせずに、白い面を画面の端から端まで敷いて区切る。
-   幅が広いとき（sm 以上）だけ、細い枠で囲む。
-     .card        …… 中身に余白がある面
-     .card-flush  …… 一覧など、中の行が端まで届く面
-     .notice      …… まだ済んでいないことの知らせ（面談など）
+   画面の組み方（v15.68〜）
+   地は白一色。面を枠や灰色の帯で区切らず、大きな見出しと余白で分ける。
+     .card        …… ひとまとまり（見出し＋中身）
+     .card-flush  …… 一覧など、中の行が画面の端まで届くもの
+     .notice      …… まだ済んでいないことの知らせ（面談など）。色の面を敷くのはここだけ
+     .heading     …… まとまりの見出し
+     .btn-main    …… その画面でいちばん大事なボタン
    親は左右 16px（px-4）の余白を持っていること。
    ------------------------------------------------------------------ */
 @layer components {
   .card,
   .card-flush,
   .notice {
-    @apply -mx-4 border-y border-slate-200 bg-white sm:mx-0 sm:rounded-lg sm:border;
+    @apply -mx-4 bg-white sm:mx-0;
   }
-  .card,
+  .card {
+    @apply px-4 py-6;
+  }
   .notice {
-    @apply px-4 py-5 sm:px-5;
+    @apply bg-slate-100 px-4 py-6 sm:rounded-2xl;
   }
   .card-flush {
     @apply overflow-hidden;
   }
-  .notice {
-    @apply border-yellow-200 bg-yellow-50 py-4;
-  }
-  /* 面の中に入れ子になった面は、二重に区切らない */
   .card .card {
-    @apply mx-0 border-0 px-0;
+    @apply mx-0 px-0;
   }
+  .heading {
+    @apply font-bold text-slate-900;
+    font-size: 22px;
+    line-height: 1.35;
+    letter-spacing: 0.01em;
+  }
+  .btn-main {
+    @apply flex w-full items-center justify-center gap-2 rounded-full bg-blue-600 px-5 text-[17px] font-bold text-white disabled:bg-slate-300;
+    min-height: 58px;
+  }
+  .btn-main:active:not(:disabled) {
+    transform: scale(0.98);
+  }
+}
+
+@layer utilities {
+  .font-bold,
+  .font-semibold,
+  .font-extrabold,
+  b,
+  strong {
+    font-family: theme("fontFamily.head");
+    font-weight: 800;
+  }
+  /* 小さい太字は、つぶれないよう端末の書体のまま */
+  .text-xs.font-bold,
+  .text-xs b,
+  .text-\[11px\].font-bold {
+    font-family: theme("fontFamily.sans");
+    font-weight: 700;
+  }
+  .font-num {
+    font-family: theme("fontFamily.num");
+    font-style: italic;
+    font-weight: 900;
+    letter-spacing: -0.01em;
+  }
+}
+
+/* トラックを走る動き。開いたときと、PHASE が進んだときだけ */
+.lap-run {
+  transition: stroke-dasharray 900ms cubic-bezier(0.3, 0, 0.1, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .lap-run {
+    transition: none;
+  }
+}
+
+:focus-visible {
+  outline: 3px solid theme("colors.orange.500");
+  outline-offset: 2px;
+}
+
+/* 日報の 0〜10 を選ぶ線。--v に割合（%）を入れる */
+.lane-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 44px;
+  background: transparent;
+}
+.lane-range::-webkit-slider-runnable-track {
+  height: 14px;
+  border-radius: 7px;
+  background: linear-gradient(to right, theme("colors.slate.900") var(--v, 0%), theme("colors.slate.200") var(--v, 0%));
+}
+.lane-range::-moz-range-track {
+  height: 14px;
+  border-radius: 7px;
+  background: linear-gradient(to right, theme("colors.slate.900") var(--v, 0%), theme("colors.slate.200") var(--v, 0%));
+}
+.lane-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 34px;
+  height: 34px;
+  margin-top: -10px;
+  border-radius: 50%;
+  border: 4px solid #fff;
+  background: theme("colors.orange.500");
+  box-shadow: 0 0 0 2px theme("colors.slate.900");
+}
+.lane-range::-moz-range-thumb {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 4px solid #fff;
+  background: theme("colors.orange.500");
+  box-shadow: 0 0 0 2px theme("colors.slate.900");
 }
 
 body {
@@ -42,9 +133,11 @@ body {
    ホーム画面アプリ（PWA）としてiPhoneで開いたときの調整
    ------------------------------------------------------------------ */
 
-/* 画面全体の背景。上端まで濃紺にして、切り欠き（ノッチ）まわりを自然に見せる */
+/* 画面全体の背景。上端までトラックの色にして、切り欠き（ノッチ）まわりを自然に見せる */
 html {
-  background-color: #0b1830;
+  /* 上の帯と下のタブに隠れない位置まで送る */
+  scroll-padding: 76px 0 110px;
+  background-color: #d6421f;
 }
 
 /* ヘッダーを切り欠き・ステータスバーの下に収める */

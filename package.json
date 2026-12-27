@@ -13,6 +13,8 @@
     "test:api": "node tests/api/push.test.mjs"
   },
   "dependencies": {
+    "@fontsource/line-seed-jp": "^6.0.0",
+    "@fontsource/sofia-sans-extra-condensed": "^6.0.0",
     "lucide-react": "^0.383.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",

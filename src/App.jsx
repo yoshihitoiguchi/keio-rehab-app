@@ -1,5 +1,9 @@
 import React, { useState, useEffect, useMemo } from "react";
 import {
+  TrackLap, TrackCorner, Wordmark, MoodFace,
+  TrackIcon, BarbellIcon, NoteIcon, TalkIcon, WhistleIcon, MoreIcon, BibIcon, StepsIcon, DateIcon, PlateIcon,
+} from "./brand.jsx";
+import {
   Activity,
   ClipboardList,
   Users,
@@ -205,7 +209,7 @@ async function uploadAttachment(file, { playerId, orgId, context, contextId }) {
 }
 
 // 写真・動画を選んで送るボタン（スマホではカメラ／ライブラリが開く）
-function MediaUploadButton({ playerId, orgId, context, contextId, onUploaded, label }) {
+function MediaUploadButton({ playerId, orgId, context, contextId, onUploaded, label, plain }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const inputRef = React.useRef(null);
@@ -239,7 +243,11 @@ function MediaUploadButton({ playerId, orgId, context, contextId, onUploaded, la
         type="button"
         onClick={() => inputRef.current?.click()}
         disabled={busy}
-        className="inline-flex items-center justify-center gap-1 min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-600 hover:text-blue-600 hover:border-blue-300 disabled:opacity-40"
+        className={
+          plain
+            ? "min-h-[40px] px-1 text-[13px] text-slate-500 underline underline-offset-4 disabled:opacity-40"
+            : "inline-flex items-center justify-center gap-1 min-h-[44px] px-4 rounded-full bg-slate-100 text-[13px] font-bold text-slate-900 disabled:opacity-40"
+        }
       >
         {busy ? "アップロード中..." : label || "写真・動画を追加"}
       </button>
@@ -349,7 +357,7 @@ function errText(err) {
 
 // 画面右上に表示するビルド識別子。
 // デプロイが反映されているかを一目で確認するためのもの。
-const APP_BUILD = "v15.67";
+const APP_BUILD = "v15.68";
 // 種目の動画の「共通の動画」を書き換えられる組織（v51。ほかの組織の指導者が登録した動画は、その組織にだけ出る）。
 // 新しい組織のひな形でもあるので、管理者画面から削除できない（v61）
 const VIDEO_MASTER_ORG = "keiotf";
@@ -434,7 +442,7 @@ function DialogHost() {
       onClick={(e) => e.target === e.currentTarget && cancel()}
     >
       <div className="bg-white w-full sm:max-w-sm rounded-t-2xl sm:rounded-2xl p-5 safe-bottom">
-        <p className="text-base font-bold text-slate-800">{spec.title}</p>
+        <p className="heading">{spec.title}</p>
         {spec.body && <p className="text-sm text-slate-500 mt-2 leading-relaxed whitespace-pre-wrap">{spec.body}</p>}
         {spec.kind === "text" && spec.multiline && (
           <textarea
@@ -848,7 +856,7 @@ const VAS_ANCHORS = [
   { v: 8, label: "これ以上やると確実に悪化する・かばうことすらできない" },
   { v: 10, label: "これまで経験した最大の痛み・激痛" },
 ];
-const MENTAL_FACES = ["😞", "😕", "😐", "🙂", "😄"];
+const MENTAL_FACES = [1, 2, 3, 4, 5].map((v) => <MoodFace key={v} value={v} />);
 const PLAYER_FIELDS =
   "*,reports(*,report_pain_sites(site,intensity)),messages(*),treatments(*),phase_history(*),player_exercise_progress(*),consultation_requests(*),report_comments(*)";
 const PLAYER_EMBED_ORDER =
@@ -923,6 +931,15 @@ function painJumpOf(player, report) {
   const diff = report.vas - prev;
   return diff >= PAIN_JUMP_MIN ? { prev, now: report.vas, diff } : null;
 }
+// 指導者の一覧に出す、その日の患部の痛み
+function PainNumber({ value }) {
+  return (
+    <span className="inline-flex items-baseline gap-1 text-xs text-slate-500">
+      痛み <span className="font-num min-w-[20px] text-right text-[32px] leading-none text-slate-900">{value}</span>
+    </span>
+  );
+}
+
 function PainJumpBadge({ jump }) {
   return (
     <span
@@ -1741,16 +1758,12 @@ function RehabApp() {
   return (
     <ConditionSettingsContext.Provider value={{ ...conditionSettings, reload: () => loadConditionSettings(org.id), setRow: setConditionRow }}>
     <TeamKindContext.Provider value={teamKind}>
-    <div className="min-h-screen bg-slate-100 flex flex-col print:bg-white print:block">
-      <header className="bg-slate-900 text-white sticky top-0 z-20 print:hidden safe-top safe-x">
-        <div className="max-w-6xl lg:max-w-none mx-auto flex items-center justify-between gap-2 px-3 sm:px-4 lg:px-6 pb-3">
+    <div className="min-h-screen bg-white flex flex-col print:bg-white print:block">
+      <header className="bg-orange-500 text-white sticky top-0 z-20 print:hidden safe-top safe-x">
+        <div className="max-w-6xl lg:max-w-none mx-auto flex items-center justify-between gap-2 px-4 lg:px-6 pb-3">
           <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-            <Flame className="text-orange-500 shrink-0" size={22} />
-            <span className="font-bold text-lg whitespace-nowrap">
-              RE:SPRINT{" "}
-              <span className="hidden sm:inline text-slate-200 font-normal text-sm">Rehab Progress</span>
-            </span>
-            <span className="hidden sm:flex items-center gap-1 ml-2 text-xs text-slate-200 border-l border-white/30 pl-3">
+            <Wordmark className="text-[26px] leading-none" />
+            <span className="hidden sm:flex items-center gap-1 ml-2 text-sm text-white border-l border-white pl-3">
               <Building2 size={12} /> {org.name}
             </span>
           </div>
@@ -1764,18 +1777,18 @@ function RehabApp() {
             {org.asAdmin ? (
               <button
                 onClick={leaveAdminOrg}
-                className="px-3 min-h-[36px] py-1.5 rounded-md border border-white/30 text-slate-200 hover:text-white text-xs sm:text-sm font-medium whitespace-nowrap flex items-center gap-1.5"
+                className="px-3 min-h-[36px] py-1.5 rounded-md border border-white text-white hover:text-white text-xs sm:text-sm font-medium whitespace-nowrap flex items-center gap-1.5"
                 data-testid="admin-back"
               >
                 組織の一覧に戻る
               </button>
             ) : (
               <>
-                <div className="flex rounded-md border border-white/30 overflow-hidden">
+                <div className="flex">
                   <button
                     onClick={() => handleSwitchMode("player")}
                     className={`px-3 sm:px-4 min-h-[36px] py-1.5 text-xs sm:text-sm font-medium whitespace-nowrap ${
-                      mode === "player" ? "bg-white text-slate-900 font-bold" : "text-slate-200 hover:text-white"
+                      mode === "player" ? "font-bold underline decoration-[3px] underline-offset-[7px]" : ""
                     }`}
                   >
                     選手
@@ -1783,9 +1796,7 @@ function RehabApp() {
                   <button
                     onClick={() => handleSwitchMode("coach")}
                     className={`px-3 sm:px-4 min-h-[36px] py-1.5 text-xs sm:text-sm font-medium whitespace-nowrap ${
-                      mode !== "player"
-                        ? "bg-white text-slate-900 font-bold"
-                        : "text-slate-200 hover:text-white"
+                      mode !== "player" ? "font-bold underline decoration-[3px] underline-offset-[7px]" : ""
                     }`}
                   >
                     指導者
@@ -1793,7 +1804,7 @@ function RehabApp() {
                 </div>
                 <button
                   onClick={() => handleSwitchOrg()}
-                  className="p-2.5 -mr-2 rounded-md text-slate-200 hover:text-white flex items-center"
+                  className="p-2.5 -mr-2 text-white flex items-center"
                   title="別の組織に切り替える"
                   aria-label="ログアウトして別の組織に切り替える"
                 >
@@ -1833,7 +1844,7 @@ function RehabApp() {
                 <p className="text-sm text-slate-600">通信できませんでした。電波のよいところで、もう一度お試しください。</p>
                 <button
                   onClick={() => setRestoreFailed(false)}
-                  className="mt-4 w-full py-3 rounded-lg bg-blue-600 text-white font-bold text-sm"
+                  className="btn-main bg-blue-600 mt-4"
                 >
                   もう一度試す
                 </button>
@@ -1925,15 +1936,16 @@ function LoginShell({ mode, onChangeMode, children }) {
     }
   };
   return (
-    <div className="min-h-screen bg-slate-100 flex items-center justify-center px-4 py-8 safe-top safe-bottom safe-x">
-      <div className="max-w-sm w-full bg-white rounded-lg p-6 sm:p-8 border border-slate-200">
-        <div className="flex flex-col items-center gap-3 mb-5">
-          <div onClick={handleLogoTap} className="w-14 h-14 select-none">
-            <img src="/icon-192.png" alt="" draggable={false} className="w-14 h-14 rounded-xl" />
+    <div className="relative min-h-screen overflow-hidden bg-orange-500 lg:flex lg:items-stretch">
+      <TrackCorner className="absolute inset-x-0 top-0 h-[340px] w-full lg:static lg:h-auto lg:flex-1" />
+      <div className="relative mx-auto flex min-h-screen w-full max-w-md flex-col lg:mx-0 lg:max-w-lg">
+        <div className="safe-top px-5 pb-10 text-white">
+          <div onClick={handleLogoTap} className="w-14 h-14 select-none pt-4">
+            <Wordmark className="text-[68px] leading-none" />
           </div>
-          <h2 className="text-lg font-bold text-slate-800">RE:SPRINT</h2>
-          {mode === "admin" && <p className="text-xs font-bold text-slate-500">管理者ログイン</p>}
+          {mode === "admin" && <p className="mt-8 text-sm font-bold">管理者ログイン</p>}
         </div>
+        <div className="mt-auto rounded-t-[28px] bg-white px-5 pb-8 pt-7">
         {children}
         {mode === "admin" && (
           <button
@@ -1944,6 +1956,7 @@ function LoginShell({ mode, onChangeMode, children }) {
             組織ログインに戻る
           </button>
         )}
+        </div>
       </div>
     </div>
   );
@@ -2003,7 +2016,7 @@ function AdminLogin({ onChangeMode, onAuthed }) {
       <button
         onClick={handleLogin}
         disabled={busy}
-        className="w-full py-2.5 rounded-lg bg-blue-600 text-white text-sm font-bold hover:bg-blue-700 disabled:bg-slate-300 flex items-center justify-center gap-2"
+        className="btn-main bg-blue-600"
       >
         {busy && <Loader2 size={14} className="animate-spin" />}
         {busy ? "確認中..." : "管理者としてログイン"}
@@ -2039,7 +2052,7 @@ function InviteLinkCard({ invite, onClose, title, note, shareText }) {
   return (
     <div className="card">
       <div className="flex items-start justify-between gap-2 mb-2">
-        <p className="text-sm font-bold text-slate-700 flex items-center gap-1.5">
+        <p className="text-base font-bold text-slate-900 flex items-center gap-1.5">
           {title || `「${invite.name}」の招待リンク`}
         </p>
         {onClose && (
@@ -2144,7 +2157,7 @@ function SignupLinksCard({ onChanged }) {
 
   return (
     <div className="card" data-testid="signup-links">
-      <p className="text-base font-bold text-slate-800 mb-3">
+      <p className="heading mb-3">
         組織作成用リンク
       </p>
       {created && (
@@ -2170,7 +2183,7 @@ function SignupLinksCard({ onChanged }) {
       <button
         onClick={issue}
         disabled={busy}
-        className="w-full py-2.5 rounded-lg bg-blue-600 text-white text-sm font-bold hover:bg-blue-700 disabled:bg-slate-300 flex items-center justify-center gap-2"
+        className="btn-main bg-blue-600"
       >
         {busy && <Loader2 size={14} className="animate-spin" />}
         リンクを発行する
@@ -2285,11 +2298,11 @@ function OrgSignup({ code, onDone, onCancel }) {
 
   if (made) {
     return (
-      <div className="min-h-screen bg-slate-100 px-4 py-8 safe-top safe-bottom safe-x">
+      <div className="min-h-screen bg-white px-4 py-8 safe-top safe-bottom safe-x">
         <div className="max-w-sm mx-auto space-y-4" data-testid="signup-done">
           <div className="card text-center">
             <CheckCircle2 size={36} className="text-green-600 mx-auto" />
-            <p className="text-base font-bold text-slate-800 mt-2">「{made.name}」を作りました</p>
+            <p className="heading mt-2">「{made.name}」を作りました</p>
             <p className="text-xs text-slate-500 mt-1">
               組織ID <span className="font-mono">{made.id}</span>
             </p>
@@ -2300,7 +2313,7 @@ function OrgSignup({ code, onDone, onCancel }) {
           </p>
           <button
             onClick={() => onDone({ id: made.id, name: made.name })}
-            className="w-full py-3 rounded-xl bg-blue-600 text-white text-base font-bold hover:bg-blue-700"
+            className="btn-main bg-blue-600"
           >
             アプリを始める
           </button>
@@ -2358,7 +2371,7 @@ function OrgSignup({ code, onDone, onCancel }) {
             <button
               onClick={submit}
               disabled={busy}
-              className="w-full py-3 rounded-lg bg-blue-600 text-white text-sm font-bold hover:bg-blue-700 disabled:bg-slate-300 flex items-center justify-center gap-2"
+              className="btn-main bg-blue-600"
             >
               {busy && <Loader2 size={14} className="animate-spin" />}
               {busy ? "作成中..." : "組織を作る"}
@@ -2707,10 +2720,10 @@ function OrgManager({ onBack, onEnterOrg }) {
   };
 
   return (
-    <div className="min-h-screen bg-slate-100 px-4 py-8 safe-top safe-bottom safe-x">
+    <div className="min-h-screen bg-white px-4 py-8 safe-top safe-bottom safe-x">
       <div className="max-w-2xl mx-auto space-y-5">
         <div className="flex items-center justify-between gap-3">
-          <h2 className="text-lg font-bold text-slate-800 flex items-center gap-2">
+          <h2 className="heading flex items-center gap-2">
             組織の管理
           </h2>
           <button
@@ -2734,7 +2747,7 @@ function OrgManager({ onBack, onEnterOrg }) {
         {invite && <InviteLinkCard invite={invite} onClose={() => setInvite(null)} />}
 
         <div className="card">
-          <p className="text-base font-bold text-slate-800 mb-3">
+          <p className="heading mb-3">
             登録済みの組織（{orgs.length}）
           </p>
           {loading ? (
@@ -2826,7 +2839,7 @@ function OrgManager({ onBack, onEnterOrg }) {
                   <button
                     onClick={() => handleEnter(o)}
                     disabled={Boolean(entering)}
-                    className="mt-2 w-full min-h-[44px] rounded-lg bg-blue-600 text-white text-sm font-bold hover:bg-blue-700 disabled:bg-slate-300 flex items-center justify-center gap-2"
+                    className="btn-main bg-blue-600 mt-2"
                     aria-label={`${o.name}の指導者画面を開く`}
                     data-testid={`org-enter-${o.id}`}
                   >
@@ -2851,7 +2864,7 @@ function OrgManager({ onBack, onEnterOrg }) {
         <SignupLinksCard onChanged={load} />
 
         <div className="card">
-          <p className="text-base font-bold text-slate-800 mb-3">
+          <p className="heading mb-3">
             組織を追加する
           </p>
 
@@ -2926,7 +2939,7 @@ function OrgManager({ onBack, onEnterOrg }) {
           <button
             onClick={handleCreate}
             disabled={saving}
-            className="w-full py-2.5 rounded-lg bg-blue-600 text-white text-sm font-bold hover:bg-blue-700 disabled:bg-slate-300 flex items-center justify-center gap-2"
+            className="btn-main bg-blue-600"
           >
             {saving && <Loader2 size={14} className="animate-spin" />}
             {saving ? "追加中..." : "組織を追加する"}
@@ -3171,7 +3184,7 @@ function InstallGate({ orgId, player, onSkip }) {
       <div className="max-w-md mx-auto px-6 pt-10 pb-10 safe-top safe-bottom">
         <div className="flex flex-col items-center text-center mb-6">
           <img src="/apple-touch-icon.png" alt="" className="w-20 h-20 rounded-2xl shadow mb-4" />
-          <h2 className="text-xl font-bold text-slate-800">ホーム画面に追加してください</h2>
+          <h2 className="heading">ホーム画面に追加してください</h2>
           <p className="text-sm text-slate-500 mt-2 leading-relaxed">
             RE:SPRINT は、ホーム画面のアイコンから開いて使います。
             アイコンを押すだけで開け、通知も受け取れるようになります（1分で終わります）。
@@ -3214,7 +3227,7 @@ function InstallGate({ orgId, player, onSkip }) {
             <GuideStep n={1} title="下のボタンを押して「インストール」を選ぶ">
               <button
                 onClick={doInstall}
-                className="mt-2 w-full py-3.5 rounded-xl bg-blue-600 text-white text-base font-bold hover:bg-blue-700"
+                className="btn-main bg-blue-600 mt-2"
               >
                 ホーム画面に追加する
               </button>
@@ -3386,13 +3399,13 @@ function OrgLogin({ onAuthed, invite, onGuardian, onEnterOrg }) {
           <Loader2 size={14} className="animate-spin" /> 招待リンクでログインしています...
         </p>
       )}
-      <div className="rounded-xl border border-blue-100 bg-blue-50 p-3 mb-5">
-        <p className="text-xs font-bold text-blue-700 mb-2">招待リンク・引き継ぎコードで入る</p>
+      <div className="mb-6">
+        <p className="mb-3 text-lg font-bold text-slate-900">招待リンク・引き継ぎコードで入る</p>
         <button
           type="button"
           onClick={pasteInvite}
           disabled={busy}
-          className="w-full py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 disabled:bg-slate-300 mb-2"
+          className="mb-2 w-full rounded-full border-2 border-slate-900 py-3.5 text-[17px] font-bold text-slate-900 disabled:opacity-40"
         >
           貼り付けて入る
         </button>
@@ -3436,7 +3449,7 @@ function OrgLogin({ onAuthed, invite, onGuardian, onEnterOrg }) {
       <button
         onClick={handleLogin}
         disabled={busy}
-        className="w-full py-2.5 rounded-lg bg-blue-600 text-white hover:bg-blue-700 text-sm font-medium disabled:bg-slate-300 flex items-center justify-center gap-2"
+        className="btn-main bg-blue-600"
       >
         {busy && <Loader2 size={14} className="animate-spin" />}
         ログイン
@@ -3471,7 +3484,7 @@ function StaffRoleBar({ orgId, me, adminOrgName }) {
   };
   return (
     <div className="bg-white border-b border-slate-200 print:hidden">
-      <div className="max-w-6xl lg:max-w-none mx-auto px-3 sm:px-4 lg:px-6 py-1.5 flex items-center justify-end gap-2">
+      <div className="max-w-6xl lg:max-w-none mx-auto px-4 lg:pl-60 lg:pr-8 py-2 flex items-center justify-end gap-2">
         {adminOrgName && (
           <p className="mr-auto min-w-0 text-sm font-bold text-slate-800 truncate flex items-center gap-1.5" data-testid="admin-org-name">
             <Building2 size={14} className="shrink-0 text-slate-500" />
@@ -3531,7 +3544,7 @@ function LoginSubmit({ busy, onClick, children }) {
     <button
       onClick={onClick}
       disabled={busy}
-      className="w-full py-3 rounded-lg bg-blue-600 text-white hover:bg-blue-700 text-sm font-bold disabled:bg-slate-300 flex items-center justify-center gap-2"
+      className="btn-main bg-blue-600"
     >
       {busy && <Loader2 size={14} className="animate-spin" />}
       {children}
@@ -3627,7 +3640,7 @@ function StaffLogin({ orgId, onAuthed, onCancel }) {
   return (
     <div className="max-w-md mx-auto px-4 py-8">
       <div className="card">
-        <h2 className="font-bold text-lg text-slate-800 mb-5">{isRegister ? "指導者の登録" : "指導者のログイン"}</h2>
+        <h2 className="heading mb-5">{isRegister ? "指導者の登録" : "指導者のログイン"}</h2>
         {isRegister && (
           <label className="block text-xs text-slate-500">
             チームの指導者パスワード（登録のときだけ）
@@ -3728,7 +3741,7 @@ function StaffAccountsCard({ orgId, onLogout }) {
   if (!onLogout && !error && !list?.length) return null; // 管理者で、まだだれも登録していないとき
   return (
     <div className="card" data-testid="staff-accounts">
-      <h3 className="font-bold text-slate-800 text-base mb-2">指導者のログイン</h3>
+      <h3 className="heading mb-2">指導者のログイン</h3>
       <ul className="divide-y divide-slate-100">
         {(list || []).map((a) => (
           <li key={a.id} className="flex items-center gap-2 min-h-[44px] text-sm">
@@ -3924,7 +3937,7 @@ function ChatPanel({ messages, myRole, title, onSend, roleOptions, hideHeader, p
   return (
     <div className={hideHeader ? "" : "card"}>
       {!hideHeader && (
-        <p className="text-base font-bold text-slate-800 mb-3">
+        <p className="heading mb-3">
           {title}
         </p>
       )}
@@ -4124,17 +4137,17 @@ function CoachDashboard({
   }, [orgId, asAdmin]);
 
   const tabs = [
-    { key: "players", label: "選手", icon: Users, badge: attention },
-    { key: "protocols", label: "プロトコル", icon: ClipboardList },
-    { key: "menus", label: "補助トレ", icon: Dumbbell },
-    { key: "scheduling", label: "日程調整", icon: CalendarRange },
-    { key: "settings", label: "その他", icon: MoreHorizontal },
+    { key: "players", label: "選手", icon: BibIcon, badge: attention },
+    { key: "protocols", label: "プロトコル", icon: StepsIcon },
+    { key: "menus", label: "補助トレ", icon: BarbellIcon },
+    { key: "scheduling", label: "日程調整", icon: DateIcon },
+    { key: "settings", label: "その他", icon: MoreIcon },
   ];
 
   return (
     <div className="max-w-6xl mx-auto px-4 pt-4 sm:pt-6 pb-28 lg:max-w-none lg:pl-60 lg:pr-8 lg:pb-10">
       <nav
-        className="fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 print:hidden safe-nav lg:inset-x-auto lg:left-0 lg:top-0 lg:w-52 lg:z-10 lg:bg-white lg:border-t-0 lg:border-r lg:pt-[88px]"
+        className="fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 print:hidden safe-nav lg:inset-x-auto lg:left-0 lg:top-0 lg:w-52 lg:z-10 lg:bg-white lg:border-t-0 lg:border-r lg:pt-[88px]"
         aria-label="指導者メニュー"
       >
         <BottomTabs tabs={tabs} active={subTab} onChange={setSubTab} />
@@ -4169,7 +4182,7 @@ function CoachDashboard({
         />
       )}
       {subTab === "scheduling" && (
-        <div className="space-y-2 sm:space-y-4">
+        <div className="space-y-3 sm:space-y-6">
           <MeetingsBoard
             orgId={orgId}
             slots={slots}
@@ -4182,7 +4195,7 @@ function CoachDashboard({
         </div>
       )}
       {subTab === "settings" && (
-        <div className="max-w-md mx-auto space-y-2 sm:space-y-4 lg:max-w-none lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-5 lg:items-start">
+        <div className="max-w-md mx-auto space-y-3 sm:space-y-6 lg:max-w-none lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-5 lg:items-start">
           {!asAdmin && <NotifyToggle orgId={orgId} role="coach" />}
           <MeetingUrlSetting orgId={orgId} />
           <ConditionSettingsCard orgId={orgId} />
@@ -4193,7 +4206,7 @@ function CoachDashboard({
           <StaffAccountsCard orgId={orgId} onLogout={asAdmin ? null : onStaffLogout} />
           <CoachSettings orgId={orgId} />
           {/* 免責文は「その他」の一番下に、常に同じ文面で出す */}
-          <div className="space-y-2 sm:space-y-4 lg:col-span-2">
+          <div className="space-y-3 sm:space-y-6 lg:col-span-2">
             <StandingNotice />
             <p className="text-center text-xs text-slate-400">{APP_BUILD}</p>
           </div>
@@ -4286,7 +4299,7 @@ function ConditionSettingsCard({ orgId }) {
   ];
   return (
     <div className="card" data-testid="condition-settings">
-      <button onClick={() => setOpen((v) => !v)} className="w-full flex items-center justify-between text-sm font-bold text-slate-700">
+      <button onClick={() => setOpen((v) => !v)} className="w-full flex items-center justify-between heading">
         <span className="flex items-center gap-1.5">
           コンディションの設定
         </span>
@@ -4347,7 +4360,7 @@ function ConditionSettingsCard({ orgId }) {
           )}
           <p className="text-[11px] text-slate-400">{DISCLAIMER_MAIN}</p>
           {msg && <p className="text-xs text-slate-500">{msg}</p>}
-          <button onClick={save} disabled={busy} className="w-full py-2.5 rounded-lg bg-blue-600 text-white text-sm font-bold disabled:bg-slate-300">
+          <button onClick={save} disabled={busy} className="btn-main bg-blue-600">
             {busy ? "保存中..." : "保存する"}
           </button>
         </div>
@@ -4400,7 +4413,7 @@ function CoachSettings({ orgId }) {
 
   return (
     <div className="card">
-      <h3 className="font-bold text-slate-800 text-base mb-4">
+      <h3 className="heading mb-4">
         チームの指導者パスワードの変更
       </h3>
       <p className="text-xs text-slate-500 mb-3">変更すると、自分以外の指導者は登録し直しになります。</p>
@@ -4430,7 +4443,7 @@ function CoachSettings({ orgId }) {
       <button
         onClick={handleChange}
         disabled={saving}
-        className="w-full py-2.5 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 disabled:bg-slate-300 flex items-center justify-center gap-2"
+        className="btn-main bg-blue-600"
       >
         {saving && <Loader2 size={14} className="animate-spin" />}
         {saving ? "変更中..." : "パスワードを変更する"}
@@ -4499,7 +4512,7 @@ function MeetingUrlSetting({ orgId }) {
 
   return (
     <div className="card">
-      <p className="text-base font-bold text-slate-800 mb-1">
+      <p className="heading mb-1">
         面談で使うオンライン会議の URL
         {savedUrl && (
           <span className="text-[11px] font-bold px-2 py-0.5 rounded-sm bg-green-100 text-green-700">登録済み</span>
@@ -4531,7 +4544,7 @@ function MeetingUrlSetting({ orgId }) {
       <button
         onClick={save}
         disabled={saving || loading || url.trim() === savedUrl}
-        className="mt-3 w-full py-3 rounded-lg bg-blue-600 text-white text-sm font-bold disabled:bg-slate-300"
+        className="btn-main bg-blue-600 mt-3"
       >
         {saving ? "保存中..." : "保存する"}
       </button>
@@ -4635,7 +4648,7 @@ function MeetingsBoard({ orgId, slots, setSlots, coachPlayers, setCoachPlayers, 
 
   return (
     <div className="card">
-      <h3 className="font-bold text-slate-800 text-base mb-1">
+      <h3 className="heading mb-1">
         決まった面談
         <span className="text-xs font-normal text-slate-400">これから {upcoming.length}件</span>
       </h3>
@@ -4847,7 +4860,7 @@ function CoachScheduling({ orgId, slots, setSlots }) {
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-2 sm:gap-5">
       <div className="card h-fit">
-        <h3 className="font-bold text-slate-800 text-base mb-4">空いている日時を登録</h3>
+        <h3 className="heading mb-4">空いている日時を登録</h3>
         <label className="text-xs text-slate-500">空いている日時（{CHAT_STAFF_ROLE_LABELS[staffRole]}）</label>
         <textarea
           value={freeText}
@@ -4886,7 +4899,7 @@ function CoachScheduling({ orgId, slots, setSlots }) {
         <button
           onClick={handleAddAvailability}
           disabled={saving || newSlots.length === 0}
-          className="w-full py-2.5 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 disabled:bg-slate-300 flex items-center justify-center gap-2"
+          className="btn-main bg-blue-600"
         >
           {saving && <Loader2 size={14} className="animate-spin" />}
           {saving ? "登録中..." : newSlots.length ? `${newSlots.length}件を登録する` : "登録する"}
@@ -4894,7 +4907,7 @@ function CoachScheduling({ orgId, slots, setSlots }) {
       </div>
 
       <div className="card">
-        <h3 className="font-bold text-slate-800 text-base mb-2">登録済みの日時</h3>
+        <h3 className="heading mb-2">登録済みの日時</h3>
         <p className="text-xs text-slate-400 mb-3">
           コーチ・トレーナー・ドクターのうち <span className="font-bold text-slate-600">2人以上</span>
           そろった日時は、自動で選手に公開されます。
@@ -5007,7 +5020,7 @@ function MenuLibraryManagement({ orgId, masterProtocols, phaseMenus, setPhaseMen
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-2 sm:gap-5">
       <div className="space-y-3">
-        <h3 className="font-bold text-slate-800 text-base">登録済みの補助トレーニング ({phaseMenus.length})</h3>
+        <h3 className="heading">登録済みの補助トレーニング ({phaseMenus.length})</h3>
         {Array.from({ length: 20 }, (_, i) => i + 1).map((n) => {
           const menusForPhase = phaseMenus.filter((m) => m.phaseNumber === n);
           if (menusForPhase.length === 0) return null;
@@ -5047,7 +5060,7 @@ function MenuLibraryManagement({ orgId, masterProtocols, phaseMenus, setPhaseMen
       </div>
 
       <div className="card h-fit">
-        <h3 className="font-bold text-slate-800 text-base mb-4">
+        <h3 className="heading mb-4">
           補助トレーニングを追加
         </h3>
         <label className="text-xs text-slate-500">対象プロトコル</label>
@@ -5111,7 +5124,7 @@ function MenuLibraryManagement({ orgId, masterProtocols, phaseMenus, setPhaseMen
         <button
           onClick={handleAdd}
           disabled={!protocolId || !name.trim() || saving}
-          className="w-full py-2.5 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 disabled:bg-slate-300 flex items-center justify-center gap-2"
+          className="btn-main bg-blue-600"
         >
           {saving && <Loader2 size={14} className="animate-spin" />}
           {saving ? "保存中..." : "追加する"}
@@ -5279,7 +5292,7 @@ function ProtocolManagement({ orgId, masterProtocols, setMasterProtocols }) {
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-2 sm:gap-5">
       <div className="space-y-4">
-        <h3 className="font-bold text-slate-800 text-base">
+        <h3 className="heading">
           プロトコル {masterProtocols.length}件
         </h3>
         {masterProtocols.map((p) => (
@@ -5308,7 +5321,7 @@ function ProtocolManagement({ orgId, masterProtocols, setMasterProtocols }) {
         </button>
       )}
       <div className={`card h-fit ${showAdd ? "" : "hidden"}`}>
-        <h3 className="font-bold text-slate-800 text-base mb-4 flex items-center justify-between">
+        <h3 className="heading mb-4 flex items-center justify-between">
           <span className="flex items-center gap-1.5">
             プロトコルを追加
           </span>
@@ -5406,7 +5419,7 @@ function ProtocolManagement({ orgId, masterProtocols, setMasterProtocols }) {
           <button
             onClick={handleAddProtocol}
             disabled={!name.trim() || saving}
-            className="w-full py-2.5 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 disabled:bg-slate-300 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+            className="btn-main bg-blue-600"
           >
             {saving && <Loader2 size={14} className="animate-spin" />}
             {saving ? "保存中..." : "プロトコルを追加する"}
@@ -6121,11 +6134,11 @@ function PlayerManagement({ orgId, masterProtocols, coachPlayers, setCoachPlayer
             怪我をしていない人 ({healthyPlayers.length})
           </button>
         </div>
-        <div className="px-4 py-3 border-b border-slate-200 bg-slate-50">
-          <p className="text-sm font-bold text-slate-700">
+        <div className="px-4 pt-5 pb-2">
+          <p className="heading">
             {listView === "injured" ? "怪我人" : "復帰者を含む"} {visiblePlayers.length}名
             {visiblePlayers.length > 0 && (
-              <span className="font-normal text-slate-500 ml-2">
+              <span className="text-sm text-slate-500 ml-2">
                 今日の日報 {visiblePlayers.filter((p) => reportedToday(p)).length}/{visiblePlayers.length}
               </span>
             )}
@@ -6152,7 +6165,7 @@ function PlayerManagement({ orgId, masterProtocols, coachPlayers, setCoachPlayer
           </div>
         )}
         {visiblePlayers.length > 0 && (
-          <div className="px-4 py-2 border-b border-slate-200 flex gap-2">
+          <div className="px-4 pb-4 pt-1 border-b border-slate-200 flex gap-2">
             <input
               type="search"
               value={query}
@@ -6226,13 +6239,16 @@ function PlayerManagement({ orgId, masterProtocols, coachPlayers, setCoachPlayer
                       setTimeout(() => detailRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
                     }
                   }}
-                  className={`w-full text-left px-4 py-3 flex items-center justify-between hover:bg-slate-50 transition-colors ${rowBg}`}
+                  className={`w-full text-left px-4 py-4 flex items-center gap-2 hover:bg-slate-50 ${rowBg}`}
                 >
-                  <div>
-                    <p className={`text-base font-bold ${nameColor}`} data-testid="player-name">{p.name}</p>
-                    <p className="text-xs text-slate-400">
+                  <span className={`font-num w-11 shrink-0 self-start text-[46px] leading-[0.9] ${isCompleted ? "text-green-600" : "text-orange-500"}`}>
+                    {p.currentPhase}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className={`text-lg font-bold leading-tight ${nameColor}`} data-testid="player-name">{p.name}</p>
+                    <p className="text-xs text-slate-500 mt-0.5">
                       {protocolOf(p)?.name ?? "未設定"}{" "}
-                      <span className="font-bold text-slate-800 whitespace-nowrap">
+                      <span className="whitespace-nowrap">
                         PHASE {p.currentPhase}/{phaseCountOf(protocolOf(p))}
                       </span>
                     </p>
@@ -6250,8 +6266,7 @@ function PlayerManagement({ orgId, masterProtocols, coachPlayers, setCoachPlayer
                           : `対応中：${CHAT_STAFF_ROLE_LABELS[p.supportAssigneeRole] || "指導者"}`}
                       </p>
                     )}
-                  </div>
-                  <div className="flex flex-wrap items-center justify-end gap-1 shrink-0 max-w-[55%]">
+                  <div className="flex flex-wrap items-center gap-1 mt-1.5 empty:hidden">
                     {needsAttention && (
                       <span className="bg-red-600 text-white text-[11px] font-bold px-2 py-0.5 rounded-sm">
                         新着/未対応
@@ -6282,15 +6297,17 @@ function PlayerManagement({ orgId, masterProtocols, coachPlayers, setCoachPlayer
                         日報なし
                       </span>
                     )}
-                    {r &&
-                      (painJumpOf(p, r) ? (
+                  </div>
+                  </div>
+                  {r && (
+                    <div className="shrink-0 self-start text-right">
+                      {painJumpOf(p, r) ? (
                         <PainJumpBadge jump={painJumpOf(p, r)} />
                       ) : (
-                        <span className="text-xs font-bold px-2 py-0.5 rounded-sm bg-slate-100 text-slate-600">
-                          痛み {r.vas}
-                        </span>
-                      ))}
-                  </div>
+                        <PainNumber value={r.vas} />
+                      )}
+                    </div>
+                  )}
                 </button>
               </li>
             );
@@ -6380,7 +6397,7 @@ function axisTicks(maxValue, steps) {
 
 // 直近の日ごとの棒グラフ（1日1本。その日の最後の記録を使う）。数字を並べるだけで、良い・悪いは書かない
 // v15.63：左に目盛り、棒の上にその日の値、下に1日おきの日付を出す。右上はいちばん新しい記録の日付と値
-function DailyBars({ reports, valueOf, max, tickSteps, label, unit = "", color = "#1d4a8a", days = 14, testId }) {
+function DailyBars({ reports, valueOf, max, tickSteps, label, unit = "", color = "#2c3550", days = 14, testId }) {
   const byDate = new Map();
   for (const r of reports || []) if (r.date) byDate.set(r.date, r);
   const list = [];
@@ -6421,8 +6438,8 @@ function DailyBars({ reports, valueOf, max, tickSteps, label, unit = "", color =
       <svg viewBox={`0 0 ${w} ${base + 18}`} className="w-full max-w-xl mt-1" role="img" aria-label={label}>
         {ticks.map((v) => (
           <g key={v}>
-            <line x1={left} y1={toY(v)} x2={w} y2={toY(v)} stroke={v === 0 ? "#cbd5e1" : "#dcdcd9"} strokeWidth="1" />
-            <text data-tick x={left - 5} y={toY(v) + 3.5} fontSize="11" textAnchor="end" fill="#62625e">
+            <line x1={left} y1={toY(v)} x2={w} y2={toY(v)} stroke={v === 0 ? "#cbd5e1" : "#d9dce4"} strokeWidth="1" />
+            <text data-tick x={left - 5} y={toY(v) + 3.5} fontSize="11" textAnchor="end" fill="#565d70">
               {v}
             </text>
           </g>
@@ -6451,7 +6468,7 @@ function DailyBars({ reports, valueOf, max, tickSteps, label, unit = "", color =
                 </>
               )}
               {(days - 1 - i) % 2 === 0 && (
-                <text data-date x={cx} y={base + 13} fontSize="11" textAnchor="middle" fill="#62625e">
+                <text data-date x={cx} y={base + 13} fontSize="11" textAnchor="middle" fill="#565d70">
                   {shortDateJa(x.key)}
                 </text>
               )}
@@ -6556,18 +6573,18 @@ function ConditionTrends({ reports }) {
         ))}
       </div>
       {on("condition") && <ConditionDots reports={reports} />}
-      {on("sleep") && <DailyBars reports={reports} valueOf={(r) => r.sleepHours} max={10} label="睡眠時間" unit="時間" color="#1d4a8a" testId="chart-sleep" />}
+      {on("sleep") && <DailyBars reports={reports} valueOf={(r) => r.sleepHours} max={10} label="睡眠時間" unit="時間" color="#2c3550" testId="chart-sleep" />}
       {on("load") && (
         <div>
-          <DailyBars reports={reports} valueOf={(r) => sessionLoadOf(r)} label="練習の負荷（きつさ×練習時間）" color="#1d4a8a" testId="chart-load" />
+          <DailyBars reports={reports} valueOf={(r) => sessionLoadOf(r)} label="練習の負荷（きつさ×練習時間）" color="#2c3550" testId="chart-load" />
           <p className="text-xs text-slate-500 mt-1" data-testid="load-weeks">
             直近7日の合計 <span className="font-bold text-slate-700">{lw.recent}</span>
             ・その前の3週間の週平均 <span className="font-bold text-slate-700">{lw.beforeAvg}</span>
           </p>
         </div>
       )}
-      {on("practice") && <DailyBars reports={reports} valueOf={(r) => r.practiceMinutes} label="練習時間" unit="分" tickSteps={[15, 30, 60, 120]} color="#1d4a8a" testId="chart-practice" />}
-      {on("pain") && <DailyBars reports={reports} valueOf={(r) => r.vas} max={10} label="痛み" color="#c62f2f" testId="chart-pain" />}
+      {on("practice") && <DailyBars reports={reports} valueOf={(r) => r.practiceMinutes} label="練習時間" unit="分" tickSteps={[15, 30, 60, 120]} color="#2c3550" testId="chart-practice" />}
+      {on("pain") && <DailyBars reports={reports} valueOf={(r) => r.vas} max={10} label="痛み" color="#bd1846" testId="chart-pain" />}
     </div>
   );
 }
@@ -6592,7 +6609,7 @@ function ConditionLatestCard({ player, setCoachPlayers, protocol, orgId }) {
   return (
     <div className="card space-y-3" data-testid="condition-latest">
       <div className="flex items-center justify-between gap-2">
-        <h4 className="text-base font-bold text-slate-800">
+        <h4 className="heading">
           毎日のコンディション
         </h4>
         {status.kind === "monitoring" && (
@@ -6704,7 +6721,7 @@ function InjuryStartCard({ player, protocols, setCoachPlayers }) {
   };
   return (
     <div className="card" data-testid="injury-start">
-      <button onClick={() => setOpen((v) => !v)} className="w-full flex items-center justify-between text-sm font-bold text-slate-700">
+      <button onClick={() => setOpen((v) => !v)} className="w-full flex items-center justify-between heading">
         <span className="flex items-center gap-1.5">
           {isYouth ? "怪我として登録する" : "怪我を登録する"}
         </span>
@@ -6751,7 +6768,7 @@ function InjuryStartCard({ player, protocols, setCoachPlayers }) {
           <button
             onClick={submit}
             disabled={busy || (isYouth && !(doctorOk && exerciseOk))}
-            className="w-full py-2.5 rounded-lg bg-blue-600 text-white text-sm font-bold disabled:bg-slate-300"
+            className="btn-main bg-blue-600"
           >
             {busy ? "登録中..." : "登録する"}
           </button>
@@ -6870,10 +6887,10 @@ function PlayerDetailPanel({
 
   return (
     <>
-      <div className="space-y-2 sm:space-y-4 print:hidden">
+      <div className="space-y-3 sm:space-y-6 print:hidden">
         <div className="card flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="min-w-0">
-            <h3 className="font-bold text-lg text-slate-800">{player.name}</h3>
+            <h3 className="heading">{player.name}</h3>
             {hasProtocol ? (
             <p className="text-sm text-slate-400">
               {protocol?.name ?? "未設定"}{" "}
@@ -6988,7 +7005,7 @@ function PlayerDetailPanel({
           <ConsultationInbox player={player} onClose={onCloseConsultation} />
 
           <div className="card">
-            <h4 className="text-base font-bold text-slate-800 mb-3">本日の日報</h4>
+            <h4 className="heading mb-3">本日の日報</h4>
             {!report && <p className="text-sm text-slate-400">まだ報告がありません。</p>}
             {report && (
               <div className="grid grid-cols-2 gap-x-6 border-t border-slate-200">
@@ -7003,12 +7020,12 @@ function PlayerDetailPanel({
                 ) : (
                   <div className="flex flex-wrap items-baseline justify-between gap-x-2 py-2.5 border-b border-slate-200">
                     <p className="text-sm text-slate-600">痛み(VAS)</p>
-                    <p className="text-lg font-bold text-slate-800">{report.vas}</p>
+                    <p className="font-num text-[32px] leading-none text-slate-900">{report.vas}</p>
                   </div>
                 )}
                 <div className="flex flex-wrap items-baseline justify-between gap-x-2 py-2.5 border-b border-slate-200">
                   <p className="text-sm text-slate-600">メンタル</p>
-                  <p className="text-lg">{MENTAL_FACES[report.mental - 1]}</p>
+                  <MoodFace ring value={report.mental} size={30} />
                 </div>
                 <div className="flex flex-wrap items-baseline justify-between gap-x-2 py-2.5 border-b border-slate-200">
                   <p className="text-sm text-slate-600">SOS</p>
@@ -7018,28 +7035,28 @@ function PlayerDetailPanel({
                 </div>
                 <div className="flex flex-wrap items-baseline justify-between gap-x-2 py-2.5 border-b border-slate-200">
                   <p className="text-sm text-slate-600">疲労度</p>
-                  <p className="text-lg font-bold text-slate-800">{report.fatigue ?? "-"}</p>
+                  <p className="font-num text-[32px] leading-none text-slate-900">{report.fatigue ?? "-"}</p>
                 </div>
                 <div className="flex flex-wrap items-baseline justify-between gap-x-2 py-2.5 border-b border-slate-200">
                   <p className="text-sm text-slate-600">睡眠の質</p>
-                  <p className="text-lg font-bold text-slate-800">{report.sleepQuality ?? "-"}</p>
+                  <p className="font-num text-[32px] leading-none text-slate-900">{report.sleepQuality ?? "-"}</p>
                 </div>
                 {report.rpe != null && (
                   <div className="flex flex-wrap items-baseline justify-between gap-x-2 py-2.5 border-b border-slate-200">
                     <p className="text-sm text-slate-600">RPE</p>
-                    <p className="text-lg font-bold text-slate-800">{report.rpe}</p>
+                    <p className="font-num text-[32px] leading-none text-slate-900">{report.rpe}</p>
                   </div>
                 )}
                 {report.fear != null && (
                   <div className="flex flex-wrap items-baseline justify-between gap-x-2 py-2.5 border-b border-slate-200">
                     <p className="text-sm text-slate-600">恐怖心</p>
-                    <p className="text-lg font-bold text-slate-800">{report.fear}</p>
+                    <p className="font-num text-[32px] leading-none text-slate-900">{report.fear}</p>
                   </div>
                 )}
                 {report.slippingContact != null && (
                   <div className="flex flex-wrap items-baseline justify-between gap-x-2 py-2.5 border-b border-slate-200">
                     <p className="text-sm text-slate-600">抜ける接地</p>
-                    <p className="text-sm font-bold text-slate-700">{report.slippingContact ? "あり" : "なし"}</p>
+                    <p className="text-base font-bold text-slate-900">{report.slippingContact ? "あり" : "なし"}</p>
                   </div>
                 )}
               </div>
@@ -7094,7 +7111,7 @@ function PlayerDetailPanel({
           <OffsiteTrainingPanel orgId={orgId} player={player} />
 
           <div className="card">
-            <h4 className="text-base font-bold text-slate-800 mb-3">
+            <h4 className="heading mb-3">
               いまの PHASE の補助トレーニング
             </h4>
             <PhaseMenuCatalog menus={phaseMenus} protocolId={player.protocolId} phaseNumber={player.currentPhase} />
@@ -7144,7 +7161,7 @@ function PlayerDetailPanel({
           <TreatmentCard player={player} onAddTreatments={onAddTreatments} onDeleteTreatment={onDeleteTreatment} />
 
           <div className="card">
-            <h4 className="text-base font-bold text-slate-800 mb-3">
+            <h4 className="heading mb-3">
               面談履歴（{myMeetings.length}件）
             </h4>
             {myMeetings.length === 0 && (
@@ -7173,7 +7190,7 @@ function PlayerDetailPanel({
           <>
           <div className="card">
             <div className="flex items-center justify-between gap-2 mb-3">
-              <p className="text-sm font-bold text-slate-700 flex items-center gap-1.5">
+              <p className="text-base font-bold text-slate-900 flex items-center gap-1.5">
                 チャット
               </p>
               <div className="flex items-center gap-2 shrink-0">
@@ -7226,9 +7243,9 @@ function PlayerDetailPanel({
 // v15.36：スマホで読みやすいように、目盛り（0・5・10）と日付を入れ、線ごとに表示を切り替えられるようにした。
 //   最初は痛みだけを出す（3本重なると読みにくいため）。
 const TREND_SERIES = [
-  { key: "vas", color: "#c62f2f", label: "痛み" },
-  { key: "fatigue", color: "#d9772b", label: "疲労度" },
-  { key: "sleepQuality", color: "#1d4a8a", label: "睡眠の質" },
+  { key: "vas", color: "#bd1846", label: "痛み" },
+  { key: "fatigue", color: "#d6421f", label: "疲労度" },
+  { key: "sleepQuality", color: "#2c3550", label: "睡眠の質" },
 ];
 
 function shortDateJa(d) {
@@ -7296,15 +7313,15 @@ function SimpleTrendChart({ reports, limit = 14 }) {
       <svg viewBox={`0 0 ${width} ${height}`} className="w-full max-w-xl h-auto" role="img" aria-label="コンディションの推移">
         {[0, 2, 4, 6, 8, 10].map((v) => (
           <g key={v}>
-            <line x1={left} y1={toY(v)} x2={width - right} y2={toY(v)} stroke={v === 0 ? "#cbd5e1" : "#dcdcd9"} strokeWidth="1" />
-            <text data-tick x={left - 9} y={toY(v) + 4} textAnchor="end" fontSize="11" fill="#62625e">
+            <line x1={left} y1={toY(v)} x2={width - right} y2={toY(v)} stroke={v === 0 ? "#cbd5e1" : "#d9dce4"} strokeWidth="1" />
+            <text data-tick x={left - 9} y={toY(v) + 4} textAnchor="end" fontSize="11" fill="#565d70">
               {v}
             </text>
           </g>
         ))}
         {recent.map((r, i) =>
           (lastIdx - i) % every === 0 ? (
-            <text key={`d${i}`} data-date x={toX(i)} y={base + 17} textAnchor="middle" fontSize="11" fill="#62625e">
+            <text key={`d${i}`} data-date x={toX(i)} y={base + 17} textAnchor="middle" fontSize="11" fill="#565d70">
               {shortDateJa(r.date)}
             </text>
           ) : null
@@ -7351,7 +7368,7 @@ function SimpleTrendChart({ reports, limit = 14 }) {
           return (
             <g key={`r${s.key}`}>
               <circle cx="4" cy={y - 3.5} r="3" fill={s.color} />
-              <text x="10" y={y} fontSize="11" fill="#62625e">
+              <text x="10" y={y} fontSize="11" fill="#565d70">
                 {s.label}
               </text>
               {recent.map((r, i) => (
@@ -7458,7 +7475,7 @@ function ConsultationRequestCard({ orgId, player, setMyPlayer }) {
 
   return (
     <div className="card">
-      <p className="text-base font-bold text-slate-800 mb-1">
+      <p className="heading mb-1">
         面談を申し込む
       </p>
       <p className="text-xs text-slate-400 mb-3">
@@ -7518,19 +7535,47 @@ function TodayCard({ player, onReport, onMenu, onGate }) {
   const done = reportedToday(player);
   const streak = reportStreak(player.reports);
   const now = new Date();
+  // 直近7日。怪我をしている選手は、その日の患部の痛み（0〜10）を並べる
+  const showPain = Boolean(onMenu);
+  const byDate = Object.fromEntries((player.reports || []).map((r) => [r.date, r]));
+  const days = Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(now);
+    d.setDate(d.getDate() - 6 + i);
+    const key = localDateStr(d);
+    return { key, label: WEEKDAYS[d.getDay()], report: byDate[key], today: i === 6 };
+  });
   return (
     <div className="card" data-testid="today-card">
       <div className="flex items-baseline justify-between gap-3">
-        <p className="text-2xl font-bold text-slate-800">
-          {now.getMonth() + 1}月{now.getDate()}日
-          <span className="text-base font-normal text-slate-600">（{WEEKDAYS[now.getDay()]}）</span>
+        <p className="heading">
+          {now.getMonth() + 1}月{now.getDate()}日（{WEEKDAYS[now.getDay()]}）
         </p>
-        {streak >= 2 && <p className="text-sm text-slate-600">日報 {streak}日連続</p>}
+        {streak >= 2 && <p className="text-sm text-slate-900">日報 {streak}日連続</p>}
       </div>
+      <div className="mt-3 flex">
+        {days.map((d) => {
+          const v = d.report?.vas;
+          return (
+            <div key={d.key} className="flex-1 text-center">
+              <div className="flex h-11 items-center justify-center text-slate-900">
+                {!d.report ? (
+                  <span className="h-[3px] w-3 bg-slate-300" />
+                ) : showPain && v !== null && v !== undefined ? (
+                  <span className="font-num text-[38px] leading-none">{v}</span>
+                ) : (
+                  <span className="h-4 w-4 rounded-full bg-slate-900" />
+                )}
+              </div>
+              <p className={`text-xs ${d.today ? "font-bold text-orange-500" : "text-slate-400"}`}>{d.label}</p>
+            </div>
+          );
+        })}
+      </div>
+      <p className="mt-1 text-xs text-slate-400">{showPain ? "日報に書いた患部の痛み（0〜10）" : "記録した日"}</p>
       {done ? (
-        <p className="mt-1 text-sm text-green-700">今日の日報は送信済み</p>
+        <p className="mt-4 text-base font-bold text-green-600">今日の日報は送信済み</p>
       ) : (
-        <button onClick={onReport} className="mt-4 w-full py-3.5 rounded-lg bg-blue-600 text-white font-bold text-base">
+        <button onClick={onReport} className="btn-main bg-blue-600 mt-5">
           今日の日報を送る
         </button>
       )}
@@ -7539,13 +7584,13 @@ function TodayCard({ player, onReport, onMenu, onGate }) {
           {onGate && (
             <button
               onClick={onGate}
-              className={`flex-1 py-2.5 rounded-lg text-sm font-bold ${done ? "bg-blue-600 text-white" : "border border-slate-300 text-slate-700"}`}
+              className={`min-h-[52px] flex-1 rounded-full text-[15px] font-bold ${done ? "bg-blue-600 text-white" : "bg-slate-100 text-slate-900"}`}
             >
               PHASE を進める
             </button>
           )}
           {onMenu && (
-            <button onClick={onMenu} className="flex-1 py-2.5 rounded-lg border border-slate-300 text-sm font-bold text-slate-700">
+            <button onClick={onMenu} className="min-h-[52px] flex-1 rounded-full bg-slate-100 text-[15px] font-bold text-slate-900">
               補助トレーニング
             </button>
           )}
@@ -7624,7 +7669,7 @@ function WeeklyReview({ player }) {
   ].filter(Boolean);
   return (
     <div className="card" data-testid="weekly-review">
-      <p className="text-base font-bold text-slate-800">今週のふり返り</p>
+      <p className="heading">今週のふり返り</p>
       <p className="text-xs text-slate-400 mt-0.5">直近7日と、その前の7日の記録を並べています。</p>
       <table className="w-full mt-3 text-sm">
         <thead>
@@ -7741,7 +7786,7 @@ function MeetingReminder({ player, slots, viewer, hasOpenSlots, onGoBooking, onG
   }
   return (
     <div className="notice" role="alert">
-      <p className="text-base font-bold text-slate-800">
+      <p className="heading">
         {viewer === "self" ? "面談をしましょう" : "面談がまだ行われていません"}
       </p>
       <p className="text-sm text-slate-700 mt-1 leading-relaxed">
@@ -7776,7 +7821,7 @@ function ConsultationInbox({ player, onClose }) {
   if (pending.length === 0) return null;
   return (
     <div className="notice">
-      <p className="text-base font-bold text-slate-800 mb-2">
+      <p className="heading mb-2">
         面談の申し込み（{pending.length}件）
       </p>
       <div className="space-y-2">
@@ -7929,70 +7974,68 @@ function GatePanel({
 
   return (
     <div className="card">
-      <h4 className="text-base font-bold text-slate-800 mb-1">
-        {viewerRole === "self" && !isLastPhase ? `PHASE ${phase + 1} に進む条件：GATE` : `PHASE ${phase} の GATE`}（{satisfied}/{items.length}）
+      <h4 className="heading mb-1">
+        {viewerRole === "self" && !isLastPhase ? `PHASE ${phase + 1} に進む条件：GATE` : `PHASE ${phase} の GATE`}<span className="text-base">（{satisfied}/{items.length}）</span>
       </h4>
       {viewerRole === "self" && !isLastPhase && <p className="text-xs text-slate-500 mb-3">{GATE_ONLY_TEXT}</p>}
 
       {loading && <p className="text-xs text-slate-400">読み込み中...</p>}
       {error && <p className="text-xs text-red-500 mb-2">{error}</p>}
 
-      <div className="divide-y divide-slate-200 border-t border-slate-200">
+      <div className="divide-y divide-slate-200">
         {items.map((text, idx) => {
           const st = states[idx];
+          const mine = viewerRole === "self" ? st.self : st.staff;
           return (
-            <div
-              key={idx}
-              className="py-3.5"
-            >
-              <div className="flex items-start gap-2">
-                {st.ok ? (
-                  <CheckCircle2 size={18} className="text-green-600 shrink-0 mt-0.5" />
-                ) : (
-                  <Circle size={18} className="text-slate-300 shrink-0 mt-0.5" />
-                )}
-                <div className="flex-1">
+            <div key={idx} className="py-4">
+              <div className="flex items-center gap-3">
+                <span className={`font-num w-7 shrink-0 self-start text-[34px] leading-none ${st.ok ? "text-green-600" : "text-orange-500"}`}>
+                  {idx + 1}
+                </span>
+                <div className="min-w-0 flex-1">
                   {/* 原案の文言をそのまま表示する */}
-                  <p className="text-sm text-slate-800">{text}</p>
-                  {st.note && <p className="text-xs text-slate-500 mt-0.5">{st.note}</p>}
-                  {(st.self?.video_url || st.staff?.video_url) && (
-                    <AttachmentPreview
-                      url={st.self?.video_url || st.staff?.video_url}
-                      kind={
-                        (st.self?.video_url || st.staff?.video_url || "").match(
-                          /\.(mp4|mov|webm)$/i
-                        )
-                          ? "video"
-                          : "image"
-                      }
-                    />
-                  )}
+                  <p className="text-[15px] leading-relaxed text-slate-900">{text}</p>
+                  {st.note && <p className="mt-0.5 text-xs text-slate-500">{st.note}</p>}
                 </div>
+                {st.auto ? (
+                  st.ok && <CheckCircle2 size={28} className="shrink-0 text-green-600" />
+                ) : (
+                  <button
+                    onClick={() => record(idx, true)}
+                    disabled={busyIdx === idx}
+                    className={`h-[68px] w-[68px] shrink-0 rounded-full border-[2.5px] text-sm font-bold disabled:opacity-40 ${
+                      mine?.result === true ? "border-green-600 bg-green-600 text-white" : "border-slate-900 text-slate-900 active:bg-slate-100"
+                    }`}
+                  >
+                    できた
+                  </button>
+                )}
               </div>
-
+              {(st.self?.video_url || st.staff?.video_url) && (
+                <AttachmentPreview
+                  url={st.self?.video_url || st.staff?.video_url}
+                  kind={(st.self?.video_url || st.staff?.video_url || "").match(/\.(mp4|mov|webm)$/i) ? "video" : "image"}
+                />
+              )}
               {!st.auto && (
-                <div className="mt-2 ml-6">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      onClick={() => record(idx, true)}
-                      disabled={busyIdx === idx}
-                      className="text-sm min-h-[40px] px-5 py-1.5 rounded-md border border-blue-600 font-bold text-blue-600 hover:bg-blue-50 disabled:opacity-40"
-                    >
-                      できた
-                    </button>
+                <div className="ml-10">
+                  <div className="flex flex-wrap items-center gap-x-2">
                     <button
                       onClick={() => record(idx, false)}
                       disabled={busyIdx === idx}
-                      className="text-sm min-h-[40px] px-4 py-1.5 rounded-md border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                      className={`min-h-[40px] pr-3 text-[13px] underline underline-offset-4 disabled:opacity-40 ${
+                        mine?.result === false ? "font-bold text-slate-900" : "text-slate-500"
+                      }`}
                     >
                       できていない
                     </button>
                     <MediaUploadButton
+                      plain
                       playerId={player.id}
                       orgId={orgId}
                       context="gate_check"
                       contextId={`${phase}-${idx}`}
-                      label="写真・動画を追加（任意）"
+                      label="写真・動画を付ける"
                       onUploaded={(m) => setPendingMedia((prev) => ({ ...prev, [idx]: m }))}
                     />
                   </div>
@@ -8052,7 +8095,7 @@ function GatePanel({
         <button
           onClick={() => onAdvance("self", checkerName.trim())}
           disabled={!allOk || (Boolean(ackText) && !ack)}
-          className="mt-4 w-full flex items-center justify-center gap-2 py-3 rounded-lg bg-blue-600 text-white font-bold text-sm hover:bg-blue-700 disabled:bg-slate-300 disabled:cursor-not-allowed"
+          className="btn-main bg-blue-600 mt-4"
         >
           確認して次のPHASEへ進む
         </button>
@@ -8170,7 +8213,7 @@ function ImagingFindingsCard({ player, onSave }) {
 
   return (
     <div className="card">
-      <h4 className="text-base font-bold text-slate-800 mb-3">
+      <h4 className="heading mb-3">
         画像診断所見（MRI・エコー等）
       </h4>
       <textarea
@@ -8228,7 +8271,7 @@ function TreatmentCard({ player, onAddTreatments, onDeleteTreatment }) {
 
   return (
     <div className="card">
-      <h4 className="text-base font-bold text-slate-800 mb-3">
+      <h4 className="heading mb-3">
         治療介入の記録
       </h4>
       <div className="grid grid-cols-2 gap-2 mb-3">
@@ -8269,7 +8312,7 @@ function TreatmentCard({ player, onAddTreatments, onDeleteTreatment }) {
       <button
         onClick={handleSubmit}
         disabled={selected.length === 0 || saving}
-        className="w-full py-2 rounded-lg bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 disabled:bg-slate-300"
+        className="btn-main bg-blue-600"
       >
         {saving ? "記録中..." : "選択した処置を記録する"}
       </button>
@@ -8698,7 +8741,7 @@ function PlayerLogin({ orgId, masterProtocols, playerDirectory, setPlayerDirecto
                 setRestoreFailed(false);
                 setRestoreTry((n) => n + 1);
               }}
-              className="mt-4 w-full py-3 rounded-lg bg-blue-600 text-white font-bold text-sm"
+              className="btn-main bg-blue-600 mt-4"
             >
               もう一度試す
             </button>
@@ -8737,7 +8780,7 @@ function PlayerLogin({ orgId, masterProtocols, playerDirectory, setPlayerDirecto
   return (
     <div className="max-w-md mx-auto px-4 py-8">
       <div className="card">
-        <h2 className="font-bold text-lg text-slate-800 mb-5">選手のログイン</h2>
+        <h2 className="heading mb-5">選手のログイン</h2>
         <label className="block text-xs text-slate-500">
           名前
           <input
@@ -8879,7 +8922,7 @@ function PlayerRegisterForm({ orgId, masterProtocols, playerDirectory, setPlayer
       <div className="card">
         <div className="flex items-center gap-2 mb-5">
           <Activity className="text-blue-600" size={22} />
-          <h2 className="font-bold text-lg text-slate-800">はじめての登録</h2>
+          <h2 className="heading">はじめての登録</h2>
         </div>
 
         <label className="text-xs text-slate-500">名前</label>
@@ -9042,12 +9085,12 @@ function PlayerRegisterForm({ orgId, masterProtocols, playerDirectory, setPlayer
 //   イラストは画面の一部を簡略化して描いたもの（画像ファイルは使わない）。
 // ------------------------------------------------------------------
 const PLAYER_TAB_DEFS = [
-  { key: "home", label: "ホーム", icon: Home },
-  { key: "menu", label: "補助トレ", icon: Dumbbell },
-  { key: "report", label: "日報", icon: Send },
-  { key: "chat", label: "連絡・面談", icon: MessageCircle }, // チャットと、面談の申し込み
-  { key: "guide", label: "使い方", icon: BookOpen },
-  { key: "more", label: "その他", icon: MoreHorizontal },
+  { key: "home", label: "ホーム", icon: TrackIcon },
+  { key: "menu", label: "補助トレ", icon: BarbellIcon },
+  { key: "report", label: "日報", icon: NoteIcon },
+  { key: "chat", label: "連絡・面談", icon: TalkIcon }, // チャットと、面談の申し込み
+  { key: "guide", label: "使い方", icon: WhistleIcon },
+  { key: "more", label: "その他", icon: MoreIcon },
 ];
 
 // 画面下のタブを小さく描き、押す場所を示す
@@ -9076,7 +9119,7 @@ function GuideCard({ n, title, tab, onGo, goLabel, children, art }) {
   return (
     <div className="card-flush">
       <div className="px-4 sm:px-5 py-5">
-        <p className="text-base font-bold text-slate-800" data-testid="guide-title">
+        <p className="heading" data-testid="guide-title">
           {n}. {title}
         </p>
         <div className="text-sm text-slate-600 leading-relaxed mt-2 space-y-1">{children}</div>
@@ -9368,7 +9411,7 @@ function InjuryDateCard({ orgId, player, protocol, setMyPlayer }) {
 
   return (
     <div className="card">
-      <p className="text-base font-bold text-slate-800 mb-3">
+      <p className="heading mb-3">
         受傷日
       </p>
       <div className="flex gap-2 mb-2">
@@ -9511,7 +9554,7 @@ function SameInjuryPhaseComparison({ player, protocol }) {
 
   return (
     <div className="card">
-      <p className="text-sm font-bold text-slate-700 flex items-center gap-1.5">
+      <p className="text-base font-bold text-slate-900 flex items-center gap-1.5">
         同じ受傷の選手と PHASE ごとの比較
       </p>
       <p className="text-xs text-slate-500 mt-0.5 mb-3">
@@ -9624,11 +9667,11 @@ function RemainingToReturn({ player, protocol }) {
     };
   }, [player.id, player.currentPhase, protocol?.id, atLast, player.bamicGrade, player.jissGrade, player.hamstringMuscle, player.hamstringLocation]);
 
-  if (atLast) return <p className="text-xl font-bold text-slate-800 mb-1">PHASE {last} に到達しています</p>;
-  if (stat === undefined) return <p className="text-sm text-slate-400 mb-1">読み込み中...</p>;
+  if (atLast) return <p className="text-lg font-bold mb-1">PHASE {last} に到達しています</p>;
+  if (stat === undefined) return <p className="text-sm mb-1">読み込み中...</p>;
   if (!stat) {
     return (
-      <p className="text-sm text-slate-500 mb-1">
+      <p className="text-sm mb-1">
         同じ受傷の選手の記録がまだないため、PHASE {last} までの目安は出せません。
       </p>
     );
@@ -9640,11 +9683,11 @@ function RemainingToReturn({ player, protocol }) {
   const rest = Math.max(0, Math.round(avg - inPhase));
   return (
     <>
-      <p className="text-xl font-bold text-slate-800 mb-1">
+      <p className="text-lg font-bold mb-1">
         全体復帰（PHASE {last}）まであと約 {rest} 日
-        {rest >= 14 && <span className="text-sm font-bold text-slate-500 ml-1">（約{Math.round(rest / 7)}週間）</span>}
+        {rest >= 14 && <span className="text-sm ml-1">（約{Math.round(rest / 7)}週間）</span>}
       </p>
-      <p className="text-xs text-slate-500 mb-1">
+      <p className="text-[13px] leading-relaxed">
         同じ受傷{(classificationLabel(player) || jissLabel(player)) ? `（${classificationLabel(player) || jissLabel(player)}）` : ""}の{stat.sample_size}人は、PHASE{" "}
         {player.currentPhase} から PHASE {last} まで平均 {avg}日（{stat.min_days}〜{stat.max_days}日）
         {stat.sample_size < 3 ? "・件数が少ないため参考値" : ""}
@@ -9667,16 +9710,16 @@ function Stepper({ value, onChange, step, min, max, format, label, testId }) {
       <button
         type="button"
         onClick={() => onChange(clamp((value ?? min) - step))}
-        className="w-10 h-10 rounded-full border border-slate-300 flex items-center justify-center text-slate-600 active:bg-slate-100"
+        className="w-11 h-11 rounded-full bg-slate-100 flex items-center justify-center text-slate-900 active:bg-slate-200"
         aria-label={`${label}を減らす`}
       >
         <Minus size={16} />
       </button>
-      <span className="min-w-[64px] text-center text-sm font-bold text-slate-800">{value === null || value === undefined ? "—" : format(value)}</span>
+      <span className="min-w-[84px] text-center text-lg font-bold text-slate-900">{value === null || value === undefined ? "—" : format(value)}</span>
       <button
         type="button"
         onClick={() => onChange(clamp((value ?? min) + step))}
-        className="w-10 h-10 rounded-full border border-slate-300 flex items-center justify-center text-slate-600 active:bg-slate-100"
+        className="w-11 h-11 rounded-full bg-slate-100 flex items-center justify-center text-slate-900 active:bg-slate-200"
         aria-label={`${label}を増やす`}
       >
         <Plus size={16} />
@@ -9688,18 +9731,19 @@ function Stepper({ value, onChange, step, min, max, format, label, testId }) {
 function MiniSlider({ label, value, onChange, max = 10, testId }) {
   return (
     <div className="flex items-center gap-3">
-      <span className="w-20 shrink-0 text-xs text-slate-500">{label}</span>
+      <span className="w-20 shrink-0 text-sm text-slate-900">{label}</span>
       <input
         type="range"
         min={0}
         max={max}
         value={value}
         onChange={(e) => onChange(Number(e.target.value))}
-        className="flex-1 accent-blue-600"
+        className="lane-range flex-1 min-w-0"
+        style={{ "--v": `${(value / max) * 100}%` }}
         aria-label={label}
         data-testid={testId}
       />
-      <span className="w-6 text-right text-sm font-bold text-blue-600">{value}</span>
+      <span className="font-num w-8 text-right text-[34px] leading-none text-slate-900">{value}</span>
     </div>
   );
 }
@@ -9745,7 +9789,7 @@ function BodyMap({ sites, onChange }) {
               onClick={() => toggle(s.id)}
               className="cursor-pointer"
               fill={v ? `rgba(220, 38, 38, ${0.25 + v * 0.07})` : "#e2e8f0"}
-              stroke={v ? "#b91c1c" : "#94a3b8"}
+              stroke={v ? "#bd1846" : "#94a3b8"}
               strokeWidth="1"
               data-site={s.id}
             >
@@ -9915,17 +9959,17 @@ function DailyRecordForm({ orgId, player, protocol, mode = "self", onSaved, onSo
     }
   };
 
-  const sectionCls = "py-3 border-t border-slate-100";
+  const sectionCls = "py-4 border-t border-slate-200";
   return (
     <div className="card" data-testid="daily-record-form">
       <div className="flex items-center justify-between gap-2 mb-1">
-        <p className="text-base font-bold text-slate-800">{isSelf ? "今日のコンディション" : `${player.name} の今日の記録（代わりに入力）`}</p>
+        <p className="heading">{isSelf ? "今日のコンディション" : <>{player.name} の今日の記録<span className="text-sm">（代わりに入力）</span></>}</p>
         {isSelf && onSos && (
           <button
             type="button"
             onClick={onSos}
-            className={`shrink-0 flex items-center gap-1 px-3 py-2 rounded-md text-xs font-bold border-2 ${
-              player.sos ? "border-red-500 bg-red-50 text-red-600" : "border-red-300 text-red-600"
+            className={`shrink-0 flex items-center gap-1 px-3 py-2 rounded-md text-xs font-bold ${
+              player.sos ? "bg-red-50 text-red-600" : "bg-red-500 text-white"
             }`}
             data-testid="sos-button"
           >
@@ -9944,8 +9988,8 @@ function DailyRecordForm({ orgId, player, protocol, mode = "self", onSaved, onSo
           <button
             type="button"
             onClick={() => setCondition("good")}
-            className={`py-3 rounded-xl text-sm font-bold border-2 flex items-center justify-center gap-1.5 ${
-              condition === "good" ? "border-green-500 bg-green-50 text-green-700" : "border-slate-200 text-slate-500"
+            className={`min-h-[64px] rounded-2xl text-lg font-bold flex items-center justify-center gap-1.5 ${
+              condition === "good" ? "bg-green-600 text-white" : "bg-slate-100 text-slate-500"
             }`}
           >
             体調 良い
@@ -9953,8 +9997,8 @@ function DailyRecordForm({ orgId, player, protocol, mode = "self", onSaved, onSo
           <button
             type="button"
             onClick={() => setCondition("bad")}
-            className={`py-3 rounded-xl text-sm font-bold border-2 flex items-center justify-center gap-1.5 ${
-              condition === "bad" ? "border-amber-500 bg-amber-50 text-amber-700" : "border-slate-200 text-slate-500"
+            className={`min-h-[64px] rounded-2xl text-lg font-bold flex items-center justify-center gap-1.5 ${
+              condition === "bad" ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-500"
             }`}
           >
             体調 悪い
@@ -9967,7 +10011,7 @@ function DailyRecordForm({ orgId, player, protocol, mode = "self", onSaved, onSo
           {items.fatigue && <MiniSlider label="疲労" value={fatigue} onChange={setFatigue} testId="fatigue" />}
           {items.sleep_hours && (
             <div className="flex items-center gap-3">
-              <span className="w-20 shrink-0 text-xs text-slate-500 flex items-center gap-1">睡眠時間</span>
+              <span className="w-20 shrink-0 text-sm text-slate-900 flex items-center gap-1">睡眠時間</span>
               <Stepper value={sleepHours} onChange={setSleepHours} step={0.5} min={0} max={14} format={(v) => `${v} 時間`} label="睡眠時間" testId="sleep-hours" />
             </div>
           )}
@@ -9978,15 +10022,15 @@ function DailyRecordForm({ orgId, player, protocol, mode = "self", onSaved, onSo
       {items.mental && (
         <div className={sectionCls}>
           <div className="flex items-center gap-3">
-            <span className="w-20 shrink-0 text-xs text-slate-500">気分</span>
+            <span className="w-20 shrink-0 text-sm text-slate-900">気分</span>
             <div className="flex-1 flex justify-between">
               {MENTAL_FACES.map((face, i) => (
                 <button
                   key={i}
                   type="button"
                   onClick={() => setMental(i + 1)}
-                  className={`w-10 h-10 rounded-full text-xl flex items-center justify-center border-2 ${
-                    mental === i + 1 ? "border-blue-500 bg-blue-50" : "border-transparent bg-slate-50"
+                  className={`w-12 h-12 rounded-full flex items-center justify-center ${
+                    mental === i + 1 ? "bg-orange-500 text-white" : "bg-slate-100 text-slate-400"
                   }`}
                   aria-label={`気分 ${i + 1}`}
                 >
@@ -10002,7 +10046,7 @@ function DailyRecordForm({ orgId, player, protocol, mode = "self", onSaved, onSo
         <div className={`${sectionCls} space-y-2.5`}>
           {items.practice_minutes && (
             <div className="flex items-center gap-3">
-              <span className="w-20 shrink-0 text-xs text-slate-500 flex items-center gap-1">練習時間</span>
+              <span className="w-20 shrink-0 text-sm text-slate-900 flex items-center gap-1">練習時間</span>
               <Stepper value={practiceMinutes} onChange={setPracticeMinutes} step={15} min={0} max={480}
                 format={(v) => (v === 0 ? "休み" : `${v} 分`)} label="練習時間" testId="practice-minutes" />
             </div>
@@ -10025,19 +10069,19 @@ function DailyRecordForm({ orgId, player, protocol, mode = "self", onSaved, onSo
       {items.pain && (
         <div className={sectionCls} data-testid="pain-section">
           <div className="flex items-center gap-3">
-            <span className="w-20 shrink-0 text-xs text-slate-500">{injured ? "ほかの痛み" : "痛み"}</span>
+            <span className="w-20 shrink-0 text-sm text-slate-900">{injured ? "ほかの痛み" : "痛み"}</span>
             <div className="flex-1 grid grid-cols-2 gap-2">
               <button
                 type="button"
                 onClick={() => setPainOpen(false)}
-                className={`py-2 rounded-lg text-xs font-bold border-2 ${!painOpen ? "border-blue-500 bg-blue-50 text-blue-700" : "border-slate-200 text-slate-500"}`}
+                className={`min-h-[48px] rounded-lg text-base font-bold ${!painOpen ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-500"}`}
               >
                 なし
               </button>
               <button
                 type="button"
                 onClick={() => setPainOpen(true)}
-                className={`py-2 rounded-lg text-xs font-bold border-2 ${painOpen ? "border-red-500 bg-red-50 text-red-700" : "border-slate-200 text-slate-500"}`}
+                className={`min-h-[48px] rounded-lg text-base font-bold ${painOpen ? "bg-red-500 text-white" : "bg-slate-100 text-slate-500"}`}
               >
                 あり
               </button>
@@ -10070,9 +10114,9 @@ function DailyRecordForm({ orgId, player, protocol, mode = "self", onSaved, onSo
           )}
           {player.currentPhase >= 7 && (
             <div className="flex items-center gap-3">
-              <span className="w-20 shrink-0 text-xs text-slate-500">主観的努力度</span>
-              <input type="range" min={0} max={100} step={5} value={rpe} onChange={(e) => setRpe(Number(e.target.value))} className="flex-1 accent-blue-600" aria-label="主観的努力度" />
-              <span className="w-8 text-right text-sm font-bold text-blue-600">{rpe}</span>
+              <span className="w-20 shrink-0 text-sm text-slate-900">主観的努力度</span>
+              <input type="range" min={0} max={100} step={5} value={rpe} onChange={(e) => setRpe(Number(e.target.value))} className="lane-range flex-1 min-w-0" style={{ "--v": `${rpe}%` }} aria-label="主観的努力度" />
+              <span className="font-num w-10 text-right text-[30px] leading-none text-slate-900">{rpe}</span>
             </div>
           )}
         </div>
@@ -10094,8 +10138,8 @@ function DailyRecordForm({ orgId, player, protocol, mode = "self", onSaved, onSo
                 key={st.key}
                 type="button"
                 onClick={() => setStamp(stamp === st.key ? null : st.key)}
-                className={`px-3 py-1.5 rounded-md text-xs font-bold border ${
-                  stamp === st.key ? "border-blue-500 bg-blue-600 text-white" : "border-slate-200 text-slate-500"
+                className={`px-4 min-h-[40px] rounded-full text-sm font-bold ${
+                  stamp === st.key ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-500"
                 }`}
               >
                 {st.label}
@@ -10123,7 +10167,7 @@ function DailyRecordForm({ orgId, player, protocol, mode = "self", onSaved, onSo
       <button
         onClick={handleSubmit}
         disabled={sending}
-        className="w-full mt-2 flex items-center justify-center gap-2 py-3 rounded-lg bg-blue-600 text-white font-bold text-sm hover:bg-blue-700 disabled:bg-slate-300"
+        className="btn-main bg-blue-600 mt-2"
         data-testid="daily-submit"
       >
         {sending && <Loader2 size={16} className="animate-spin" />}
@@ -10377,17 +10421,8 @@ function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, 
   );
 
   return (
-    <div className="max-w-md mx-auto px-4 pt-5 pb-28 space-y-2 sm:space-y-4 lg:max-w-none lg:pl-60 lg:pr-8 lg:pb-10 lg:[&>*]:max-w-4xl lg:[&>*]:mx-auto">
-      <div className="flex items-center justify-between">
-        <div className="min-w-0">
-          <h2 className="font-bold text-xl text-slate-800 truncate">{player.name}</h2>
-        </div>
-        {hasProtocol && (
-          <span className="shrink-0 text-sm text-slate-600">
-            PHASE <b className="text-slate-800">{player.currentPhase}</b>/{phaseCountOf(protocol)}
-          </span>
-        )}
-      </div>
+    <div className="max-w-md mx-auto px-4 pb-28 space-y-3 sm:space-y-6 lg:max-w-none lg:pl-60 lg:pr-8 lg:pb-10 lg:[&>*]:max-w-4xl lg:[&>*]:mx-auto">
+      <PlayerBand player={player} protocol={hasProtocol ? protocol : null} phaseInfo={phaseInfo} open={tab === "home" && hasProtocol} />
 
       {tab === "home" && (
         <>
@@ -10426,20 +10461,6 @@ function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, 
             onGoRequest={() => changeTab("chat")}
           />
 
-          <div className="card">
-            <p className="text-base font-bold text-slate-800 mb-2">復帰ロードマップ</p>
-            <RemainingToReturn player={player} protocol={protocol} />
-            <p className="text-xs text-slate-400 mb-3">{protocol?.name}</p>
-
-            <PhaseTrack protocol={protocol} currentPhase={player.currentPhase} />
-
-            <ContinuingLane protocol={protocol} currentPhase={player.currentPhase} />
-
-            <p className="mt-4 text-sm font-bold text-slate-700">
-              <span className={"text-slate-800"}>PHASE {player.currentPhase}</span>　{phaseInfo?.title}
-            </p>
-          </div>
-
           <div id="gate-panel" className="scroll-mt-24">
             <GatePanel
               orgId={orgId}
@@ -10463,7 +10484,7 @@ function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, 
               onClick={() => changeTab("menu")}
               className="card block w-[calc(100%+2rem)] sm:w-full text-left"
             >
-              <p className="text-base font-bold text-slate-800">
+              <p className="heading">
                 {continueRule.title}
               </p>
               <p className="text-sm text-slate-600 leading-relaxed mt-1">{continueRule.text}</p>
@@ -10479,7 +10500,7 @@ function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, 
 
           {(hasProtocol || bookedSlot || availableSlots.length > 0) && (
           <div id="meeting-booking" className="card scroll-mt-24">
-            <p className="text-base font-bold text-slate-800 mb-1">
+            <p className="heading mb-1">
               面談予約
             </p>
             <p className="text-xs text-slate-400 mb-3">
@@ -10536,7 +10557,7 @@ function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, 
 
           {protocol?.videoUrl && (
             <div className="card">
-              <p className="text-base font-bold text-slate-800 mb-3">
+              <p className="heading mb-3">
                 リハビリ参考動画
               </p>
               {embedUrl ? (
@@ -10571,7 +10592,7 @@ function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, 
 
           {phaseMenus.some((m) => m.protocolId === player.protocolId && m.phaseNumber === player.currentPhase) && (
             <div className="card">
-              <p className="text-base font-bold text-slate-800 mb-3">
+              <p className="heading mb-3">
                 いまの PHASE の補助トレーニング
               </p>
               <PhaseMenuCatalog menus={phaseMenus} protocolId={player.protocolId} phaseNumber={player.currentPhase} />
@@ -10596,7 +10617,7 @@ function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, 
           <ReportThread player={player} viewer="self" />
 
           <div className="card">
-            <p className="text-base font-bold text-slate-800 mb-3">
+            <p className="heading mb-3">
               これまでの記録
             </p>
             <SimpleTrendChart reports={player.reports} />
@@ -10680,7 +10701,7 @@ function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, 
 
       {/* 画面下のタブ（親指で届く位置） */}
       <nav
-        className="fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 print:hidden safe-nav lg:inset-x-auto lg:left-0 lg:top-0 lg:w-52 lg:z-10 lg:bg-white lg:border-t-0 lg:border-r lg:pt-[88px]"
+        className="fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 print:hidden safe-nav lg:inset-x-auto lg:left-0 lg:top-0 lg:w-52 lg:z-10 lg:bg-white lg:border-t-0 lg:border-r lg:pt-[88px]"
         aria-label="選手メニュー"
       >
         <BottomTabs tabs={TABS} active={tab} onChange={changeTab} />
@@ -10732,7 +10753,7 @@ function NotifyToggle({ orgId, role, playerId }) {
 
   return (
     <div className="card">
-      <p className="text-base font-bold text-slate-800 mb-1">
+      <p className="heading mb-1">
         通知
         {state === "on" && (
           <span className="text-[11px] font-bold px-2 py-0.5 rounded-sm bg-green-100 text-green-700">オン</span>
@@ -10758,7 +10779,7 @@ function NotifyToggle({ orgId, role, playerId }) {
         <button
           onClick={turnOn}
           disabled={busy}
-          className="w-full py-3 rounded-lg bg-blue-600 text-white text-sm font-bold disabled:bg-slate-300 flex items-center justify-center gap-2"
+          className="btn-main bg-blue-600"
         >
           {busy && <Loader2 size={14} className="animate-spin" />} 通知を受け取る
         </button>
@@ -10829,15 +10850,15 @@ function NotifyPrompt({ orgId, role, playerId }) {
       <div className="max-w-md mx-auto px-6 pt-14 pb-10 safe-top safe-bottom text-center">
         {done ? (
           <>
-            <h2 className="text-xl font-bold text-slate-800">通知をオンにしました</h2>
+            <h2 className="heading">通知をオンにしました</h2>
             <p className="text-sm text-slate-500 mt-2">この端末に通知が届くようになりました。</p>
-            <button onClick={() => setShow(false)} className="mt-8 w-full py-3.5 rounded-xl bg-blue-600 text-white font-bold">
+            <button onClick={() => setShow(false)} className="btn-main bg-blue-600 mt-8">
               はじめる
             </button>
           </>
         ) : (
           <>
-            <h2 className="text-xl font-bold text-slate-800">通知をオンにしてください</h2>
+            <h2 className="heading">通知をオンにしてください</h2>
             <p className="text-sm text-slate-500 mt-2 leading-relaxed">
               {NOTIFY_EVENTS[role]}に、この端末へお知らせします。大事な連絡を見逃さないために、オンにしておいてください。
             </p>
@@ -10856,7 +10877,7 @@ function NotifyPrompt({ orgId, role, playerId }) {
             <button
               onClick={turnOn}
               disabled={busy}
-              className="mt-7 w-full py-3.5 rounded-xl bg-blue-600 text-white font-bold disabled:bg-slate-300 flex items-center justify-center gap-2"
+              className="btn-main bg-blue-600 mt-7"
             >
               {busy && <Loader2 size={16} className="animate-spin" />} 通知を受け取る
             </button>
@@ -10906,7 +10927,7 @@ function TermsGate({ playerId }) {
   return (
     <div className="fixed inset-0 z-[55] bg-white flex flex-col print:hidden" role="dialog" aria-modal="true">
       <div className="max-w-md w-full mx-auto flex-1 min-h-0 flex flex-col px-5 safe-top">
-        <h2 className="text-lg font-bold text-slate-800 pt-6 pb-3">利用規約・個人情報の取り扱い</h2>
+        <h2 className="heading pt-6 pb-3">利用規約・個人情報の取り扱い</h2>
         <div className="flex-1 min-h-0 overflow-y-auto border border-slate-200 rounded-xl p-4 text-sm text-slate-700 leading-relaxed whitespace-pre-wrap">
           {terms.body}
         </div>
@@ -10915,7 +10936,7 @@ function TermsGate({ playerId }) {
           <button
             onClick={accept}
             disabled={busy}
-            className="w-full py-3.5 rounded-xl bg-blue-600 text-white font-bold disabled:bg-slate-300"
+            className="btn-main bg-blue-600"
           >
             同意して使う
           </button>
@@ -10960,7 +10981,7 @@ function TermsEditor() {
   };
   return (
     <div className="card">
-      <h3 className="font-bold text-slate-800 text-base mb-1">利用規約・個人情報の取り扱い</h3>
+      <h3 className="heading mb-1">利用規約・個人情報の取り扱い</h3>
       <p className="text-xs text-slate-400 mb-3">
         {info?.body
           ? `第${info.version}版・同意済み ${info.accepted_count}名。文面を変えると、全員にもう一度表示されます。`
@@ -11086,7 +11107,7 @@ function DemoPlayerToggle({ player, setCoachPlayers }) {
   return (
     <div className="card flex items-center justify-between gap-3">
       <div>
-        <p className="text-sm font-bold text-slate-700">デモの選手</p>
+        <p className="text-base font-bold text-slate-900">デモの選手</p>
         <p className="text-xs text-slate-500">{player.isDemo ? "集計に含めない" : "集計に含める"}</p>
       </div>
       <button
@@ -11247,7 +11268,7 @@ function ReturnDateCard({ player, protocol, setCoachPlayers }) {
   return (
     <div className="card">
       <div className="flex items-center justify-between gap-2">
-        <h4 className="text-base font-bold text-slate-800">
+        <h4 className="heading">
           完全復帰
         </h4>
         {!open && (
@@ -11429,7 +11450,7 @@ function ReinjuryCard({ player, protocol, setCoachPlayers }) {
   return (
     <div className="card">
       <div className="flex items-center justify-between gap-2">
-        <h4 className="text-base font-bold text-slate-800">
+        <h4 className="heading">
           再受傷
         </h4>
         {!open && (
@@ -11564,7 +11585,7 @@ function StaffNotes({ player }) {
   };
   return (
     <div className="card">
-      <h4 className="text-base font-bold text-slate-800 mb-1">
+      <h4 className="heading mb-1">
         申し送りメモ
       </h4>
       <p className="text-xs text-slate-400 mb-3">指導者どうしの引き継ぎ用です。選手の画面には出ません。</p>
@@ -11676,7 +11697,7 @@ function ExportCard({ players, protocols, loading }) {
   ];
   return (
     <div className="card">
-      <p className="text-base font-bold text-slate-800 mb-3">
+      <p className="heading mb-3">
         記録の書き出し
       </p>
       <label className="flex items-start gap-3 text-sm text-slate-700 mb-3">
@@ -11726,7 +11747,7 @@ function ReturnDaysByInjuryCard({ orgId, players, protocols }) {
   );
   return (
     <div className="card">
-      <p className="text-base font-bold text-slate-800 mb-1">
+      <p className="heading mb-1">
         怪我・重症度ごとの復帰日数
       </p>
       <p className="text-xs text-slate-500">受傷（再受傷）から最後の PHASE に入るまでの日数です。</p>
@@ -11783,7 +11804,7 @@ function RecoverySummary({ player, protocol }) {
   const max = Math.max(1, ...phases.map((n) => durations[n]));
   return (
     <div className="card">
-      <p className="text-base font-bold text-slate-800 mb-1">
+      <p className="heading mb-1">
         復帰までの記録
       </p>
       {total !== null && (
@@ -11953,7 +11974,7 @@ function MeetingNotes({ player, viewer }) {
 
   return (
     <div className="card">
-      <p className="text-base font-bold text-slate-800 mb-1">
+      <p className="heading mb-1">
         面談メモ
       </p>
       {staff && <p className="text-xs text-slate-400 mb-3">選手本人も読めます。</p>}
@@ -12015,7 +12036,7 @@ function FaqList({ faq }) {
   if (!faq || faq.length === 0) return null;
   return (
     <div className="card">
-      <p className="text-base font-bold text-slate-800 mb-2">
+      <p className="heading mb-2">
         よくある質問
       </p>
       <ul className="divide-y divide-slate-100">
@@ -12169,7 +12190,7 @@ function ReportSummaryLine({ r }) {
           {k} <span className="font-bold text-slate-800">{v}</span>
         </span>
       ))}
-      {r.mental ? <span className="text-base leading-none">{MENTAL_FACES[r.mental - 1]}</span> : null}
+      {r.mental ? <MoodFace ring value={r.mental} size={24} /> : null}
       {r.slippingContact ? <span>抜ける接地あり</span> : null}
     </p>
   );
@@ -12216,7 +12237,7 @@ function TodayMeetings({ slots, players, onOpen }) {
   if (list.length === 0) return null;
   return (
     <div className="card print:hidden" data-testid="today-meetings">
-      <p className="text-base font-bold text-slate-800 flex items-center gap-2 mb-2">
+      <p className="heading flex items-center gap-2 mb-2">
         今日・明日の面談
         <span className="text-sm font-normal text-slate-500">{list.length}件</span>
       </p>
@@ -12297,7 +12318,7 @@ function UnrepliedReports({ players, onOpen }) {
 
   return (
     <div className="card print:hidden" data-testid="unreplied-reports">
-      <p className="text-base font-bold text-slate-800 flex items-center gap-2 mb-2">
+      <p className="heading flex items-center gap-2 mb-2">
         まだ返事していない日報
         <span className="text-sm font-normal text-slate-500">{list.length}件</span>
       </p>
@@ -12309,7 +12330,7 @@ function UnrepliedReports({ players, onOpen }) {
               className="w-full flex items-center justify-between gap-2 py-2.5 text-left hover:bg-slate-50"
             >
               <span className="min-w-0">
-                <span className="text-sm font-semibold text-slate-800">{player.name}</span>
+                <span className="text-base font-bold text-slate-900">{player.name}</span>
                 <span className="text-xs text-slate-500 ml-2">{formatReportDate(report.date)}</span>
                 {(report.honne || "").trim() && (
                   <span className="block text-xs text-slate-500 truncate mt-0.5">{report.honne.trim()}</span>
@@ -12319,7 +12340,7 @@ function UnrepliedReports({ players, onOpen }) {
                 {painJumpOf(player, report) ? (
                   <PainJumpBadge jump={painJumpOf(player, report)} />
                 ) : (
-                  <span className="text-xs font-bold px-2 py-0.5 rounded-sm bg-slate-100 text-slate-600">痛み {report.vas}</span>
+                  <PainNumber value={report.vas} />
                 )}
                 <ChevronRight size={16} className="text-slate-400" />
               </span>
@@ -12560,10 +12581,10 @@ function BottomTabs({ tabs, active, onChange }) {
             onClick={() => onChange(t.key)}
             aria-current={on ? "page" : undefined}
             className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[56px] text-[11px] whitespace-nowrap lg:flex-row lg:justify-start lg:gap-3 lg:min-h-[44px] lg:px-3 lg:rounded-lg lg:text-sm ${
-              on ? "text-blue-600 font-bold lg:bg-blue-50" : "text-slate-500 lg:hover:bg-slate-50"
+              on ? "text-orange-500 font-bold" : "text-slate-400 lg:hover:text-slate-900"
             }`}
           >
-            <Icon size={22} strokeWidth={on ? 2.2 : 1.6} />
+            <Icon size={24} />
             {t.label}
             {t.badge > 0 && (
               <span className="absolute top-1.5 left-1/2 ml-2 lg:static lg:ml-auto min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] leading-[18px] text-center">
@@ -12704,8 +12725,8 @@ function AthleteMetricsCard({ player, onSaved }) {
 
   return (
     <div className="card">
-      <p className="text-base font-bold text-slate-800 mb-1">
-        基準値（%BW・走速度%の換算に使用）
+      <p className="heading mb-1">
+        基準値
       </p>
       <p className="text-xs text-slate-400 mb-3">
         補助トレーニングの「+10%BW」「@82%」を、実際の重さ・タイムに換算します。
@@ -12785,7 +12806,7 @@ function JissClassificationCard({ player, protocol, readOnly, onSaved }) {
 
   return (
     <div className="card">
-      <p className="text-base font-bold text-slate-800 mb-1">
+      <p className="heading mb-1">
         {protocol.name}の分類
       </p>
       {readOnly ? (
@@ -12915,7 +12936,7 @@ function HamstringClassificationCard({ orgId, player, protocol, readOnly, onSave
 
   return (
     <div className="card">
-      <p className="text-base font-bold text-slate-800 mb-1">
+      <p className="heading mb-1">
         ハムストリング損傷の分類
       </p>
 
@@ -13230,7 +13251,7 @@ function OffsiteTrainingPanel({ orgId, player, readOnly, onChanged }) {
         if (list.length === 0) return null;
         return (
           <div key={d.id}>
-            <p className="text-sm font-bold text-slate-700">
+            <p className="text-base font-bold text-slate-900">
               {d.code}｜{d.title}
             </p>
             {d.purpose && <p className="text-[11px] text-slate-400 mt-0.5">{d.purpose}</p>}
@@ -13256,7 +13277,7 @@ function OffsiteTrainingPanel({ orgId, player, readOnly, onChanged }) {
       })}
       {customList.length > 0 && (
         <div data-testid="offsite-custom">
-          <p className="text-sm font-bold text-slate-700">個別のメニュー</p>
+          <p className="text-base font-bold text-slate-900">個別のメニュー</p>
           <div className="mt-1 divide-y divide-slate-200">
             {customList.map((row) => (
               <div key={row.id} className="flex items-start gap-2 py-2">
@@ -13284,7 +13305,7 @@ function OffsiteTrainingPanel({ orgId, player, readOnly, onChanged }) {
 
   return (
     <div className="card">
-      <p className="text-base font-bold text-slate-800 mb-3">
+      <p className="heading mb-3">
         患部外トレーニング
         {!readOnly && total > 0 && (
           <span className="ml-auto text-xs font-normal text-slate-400">{total}項目</span>
@@ -13357,7 +13378,7 @@ function OffsiteTrainingPanel({ orgId, player, readOnly, onChanged }) {
               <button
                 onClick={addCustom}
                 disabled={saving}
-                className="w-full py-2 rounded-lg bg-blue-600 text-white text-sm font-bold disabled:opacity-50"
+                className="btn-main bg-blue-600"
               >
                 {saving ? "追加中" : "この選手に追加する"}
               </button>
@@ -13496,43 +13517,47 @@ function activeContinueRule(protocol, currentPhase) {
 
 // ロードマップの下に出す2本目の線：PHASE 4 から最後まで続くことを絵で見せる
 // PHASE の進み具合。終わった PHASE は青、いまの PHASE だけオレンジ、これからは灰色（PHASE ごとに色を変えない）
-function PhaseTrack({ protocol, currentPhase }) {
-  return (
-    <div className="flex gap-0.5" data-testid="phase-track">
-      {phaseRange(protocol).map((n) => {
-        const now = n === currentPhase;
-        return (
-          <div key={n} className="flex-1 min-w-0">
-            <div className={`h-3 ${now ? "bg-orange-500" : n < currentPhase ? "bg-blue-600" : "bg-slate-200"}`} />
-            <p className={`mt-1 text-center text-xs ${now ? "font-bold text-slate-800" : "text-slate-500"}`}>{n}</p>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-function ContinuingLane({ protocol, currentPhase }) {
+// 選手の画面の一番上の帯。ホームでは、復帰までの1周（トラック）を開いて見せる
+function PlayerBand({ player, protocol, phaseInfo, open }) {
+  const count = protocol ? phaseCountOf(protocol) : 0;
   const rule = protocol?.continueRule;
-  if (!rule) return null;
-  const n = phaseCountOf(protocol);
-  if (n <= rule.fromPhase) return null;
-  const active = currentPhase >= rule.fromPhase;
+  const continueFrom = rule && count > rule.fromPhase ? rule.fromPhase : null;
   return (
-    <div className="mt-3">
-      <div className="flex w-full h-1.5 gap-0.5">
-        {phaseRange(protocol).map((ph) => (
-          <div
-            key={ph}
-            className={`flex-1 ${
-              ph < rule.fromPhase ? "bg-transparent" : ph <= currentPhase ? "bg-emerald-500" : "bg-emerald-200"
-            }`}
-          />
-        ))}
+    <div className="-mx-4 bg-orange-500 px-4 pb-5 text-white lg:!-mx-8 lg:!max-w-none lg:px-8">
+      <div className="flex items-end justify-between gap-3 pt-1">
+        <h2 className="min-w-0 truncate text-[22px] font-bold leading-tight">{player.name}</h2>
+        {protocol && !open && (
+          <span className="flex shrink-0 items-baseline gap-1.5 text-sm">
+            PHASE <span className="font-num text-[34px] leading-[0.8]">{player.currentPhase}</span>/{count}
+          </span>
+        )}
       </div>
-      <p className={`text-xs font-bold mt-1 flex items-center gap-1 ${active ? "text-emerald-700" : "text-slate-500"}`}>
-        {rule.label}：PHASE {rule.fromPhase} から最後まで続ける
-      </p>
+      {open && (
+        <section aria-label="復帰ロードマップ" className="lg:flex lg:items-center lg:gap-12">
+          <div className="mx-auto mt-4 max-w-[520px] lg:mx-0 lg:mt-1 lg:w-[480px] lg:shrink-0">
+            <TrackLap current={player.currentPhase} count={count} continueFrom={continueFrom}>
+              <div className="flex items-end gap-2">
+                <span className="font-num text-[118px] leading-[0.78]">{player.currentPhase}</span>
+                <span className="pb-0.5 text-[15px] font-bold leading-snug">
+                  PHASE
+                  <br />全{count}
+                </span>
+              </div>
+            </TrackLap>
+          </div>
+          <div>
+          <p className="mt-4 text-[22px] font-bold leading-snug lg:text-[32px]">{phaseInfo?.title}</p>
+          <p className="mb-2 text-sm">{protocol?.name}</p>
+          <RemainingToReturn player={player} protocol={protocol} />
+          {continueFrom && (
+            <p className="mt-1 flex items-center gap-2 text-sm">
+              <span className="h-[3px] w-5 shrink-0 bg-white" />
+              {rule.label}：PHASE {continueFrom} から最後まで続ける
+            </p>
+          )}
+          </div>
+        </section>
+      )}
     </div>
   );
 }
@@ -13570,7 +13595,7 @@ function MenuByCategory({ exercises, currentPhase, renderExercise, continueRule 
     <div className="space-y-2">
       {pinnedKeys.length > 0 && (
         <div className="border-b border-slate-200 pb-4">
-          <p className="text-base font-bold text-slate-800">
+          <p className="heading">
             {continueRule.title}
           </p>
           <p className="text-sm text-slate-600 leading-relaxed mt-1 mb-2">{continueRule.text}</p>
@@ -13898,8 +13923,8 @@ function CumulativeMenuPanel({ player, protocol, readOnly, onChanged }) {
   return (
     <div className="space-y-4">
       <div className="card">
-        <p className="text-base font-bold text-slate-800 mb-1">
-          補助トレーニング（PHASE {player.currentPhase}時点）
+        <p className="heading mb-1">
+          補助トレーニング<span className="text-sm">（PHASE {player.currentPhase}時点）</span>
         </p>
         <p className="text-xs text-slate-500 mb-3">
           前の PHASE の種目も続けます。PHASE を進める条件は GATE だけです。
@@ -13919,7 +13944,7 @@ function CumulativeMenuPanel({ player, protocol, readOnly, onChanged }) {
             <button
               onClick={() => markAllDone(current.map((e) => e.id))}
               disabled={allBusy}
-              className="mt-3 w-full py-3 rounded-xl bg-blue-600 text-white text-sm font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
+              className="btn-main bg-blue-600 mt-3"
             >
               全種目をまとめて「やった」にする
             </button>
@@ -13929,7 +13954,7 @@ function CumulativeMenuPanel({ player, protocol, readOnly, onChanged }) {
 
       {upcoming.length > 0 && (
         <div className="card">
-          <p className="text-base font-bold text-slate-800 mb-1">
+          <p className="heading mb-1">
             まだ行わない種目
           </p>
           <ul className="divide-y divide-slate-200 mt-2">
@@ -14000,11 +14025,11 @@ const youthSiteLabel = (k) => {
 };
 // 今日の気分（顔のボタンは絵文字を使ってよい例外）
 const YOUTH_MOODS = [
-  { value: 1, face: "😣", label: "つらい" },
-  { value: 2, face: "😟", label: "いまいち" },
-  { value: 3, face: "😐", label: "ふつう" },
-  { value: 4, face: "🙂", label: "いい感じ" },
-  { value: 5, face: "😄", label: "にっこり" },
+  { value: 1, face: <MoodFace value={1} />, label: "つらい" },
+  { value: 2, face: <MoodFace value={2} />, label: "いまいち" },
+  { value: 3, face: <MoodFace value={3} />, label: "ふつう" },
+  { value: 4, face: <MoodFace value={4} />, label: "いい感じ" },
+  { value: 5, face: <MoodFace value={5} />, label: "にっこり" },
 ];
 // 動画の上限（仮。作者に確認する）。保存期間は今の添付と同じ90日
 const YOUTH_VIDEO_MAX_SECONDS = 60;
@@ -14283,7 +14308,7 @@ function YouthNoteForm({ orgId, player, onSaved, guardianCount }) {
   const title = "text-sm font-bold text-slate-700";
   return (
     <div className="card" data-testid="youth-note-form">
-      <p className="text-base font-bold text-slate-800 mb-2">今日の練習ノート</p>
+      <p className="heading mb-2">今日の練習ノート</p>
       {sent && (
         <div className="bg-green-50 border border-green-200 rounded-xl px-4 py-3 mb-3 space-y-0.5" data-testid="youth-sent">
           <p className="text-sm font-bold text-green-700 flex items-center gap-1.5">
@@ -14413,7 +14438,7 @@ function YouthNoteForm({ orgId, player, onSaved, guardianCount }) {
         type="button"
         onClick={submit}
         disabled={busy}
-        className="w-full min-h-[52px] rounded-xl bg-blue-600 text-white text-base font-bold disabled:opacity-40"
+        className="btn-main bg-blue-600"
         data-testid="youth-submit"
       >
         {busy ? "送っています..." : "送る"}
@@ -14429,14 +14454,14 @@ function YouthNoteRow({ report, attachmentUrl, attachmentKind, stamps }) {
   return (
     <li className="px-4 py-3 space-y-1" data-testid="youth-note-row">
       <div className="flex items-center justify-between gap-2">
-        <p className="text-sm font-bold text-slate-700">{shortDate(report.date)}</p>
+        <p className="text-base font-bold text-slate-900">{shortDate(report.date)}</p>
         <p className="text-xs text-slate-500">{placesText(report.practicePlaces)}</p>
       </div>
       {report.practiceContent && <p className="text-sm text-slate-700 whitespace-pre-wrap break-words">{report.practiceContent}</p>}
       <p className="text-xs text-slate-600 flex flex-wrap gap-x-3 gap-y-0.5">
         <span>{youthPainText(report.vas)}{sites.length ? `（${painSitesText(sites)}）` : ""}</span>
         <span>疲れ {youthFatigueText(report.fatigue)}</span>
-        {mood && <span>気分 {mood.face}</span>}
+        {mood && <span>気分 <MoodFace ring value={mood.value} size={24} /></span>}
       </p>
       {attachmentUrl && <AttachmentPreview url={attachmentUrl} kind={attachmentKind || "video"} />}
       {stamps && (
@@ -14534,7 +14559,7 @@ function NutritionVideoList({ videos }) {
         const embed = getYouTubeEmbedUrl(url);
         return (
           <li key={i} className="bg-white rounded-xl border border-slate-200 p-3 space-y-2">
-            <p className="text-sm font-bold text-slate-700">{v.title || "動画"}</p>
+            <p className="text-base font-bold text-slate-900">{v.title || "動画"}</p>
             {embed ? (
               <div className="aspect-video rounded-lg overflow-hidden bg-black">
                 <iframe src={embed} title={v.title || "動画"} className="w-full h-full" allowFullScreen />
@@ -14654,7 +14679,7 @@ function YouthGuide({ role, onClose, first = false }) {
           })}
         </ol>
         {g.notice && <p className="text-xs text-slate-500 bg-white rounded-xl border border-slate-200 p-3">{g.notice}</p>}
-        <button onClick={onClose} className="w-full min-h-[52px] rounded-xl bg-blue-600 text-white text-base font-bold" data-testid="youth-guide-close">
+        <button onClick={onClose} className="btn-main bg-blue-600" data-testid="youth-guide-close">
           {first ? "はじめる" : "閉じる"}
         </button>
       </div>
@@ -14696,14 +14721,14 @@ function YouthPlayerHome({ orgId, player, setMyPlayer, onLogout }) {
     );
   };
   const tabs = [
-    { key: "note", label: "練習ノート", icon: Pencil },
-    { key: "history", label: "きろく", icon: History },
-    { key: "food", label: "栄養", icon: Youtube },
-    { key: "more", label: "その他", icon: MoreHorizontal },
+    { key: "note", label: "練習ノート", icon: NoteIcon },
+    { key: "history", label: "きろく", icon: StepsIcon },
+    { key: "food", label: "栄養", icon: PlateIcon },
+    { key: "more", label: "その他", icon: MoreIcon },
   ];
   return (
-    <div className="max-w-md mx-auto px-4 pt-4 pb-28 lg:max-w-4xl lg:pl-60 lg:pb-10" data-testid="youth-player-home">
-      <nav className="fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 safe-nav lg:inset-x-auto lg:left-0 lg:top-0 lg:w-52 lg:z-10 lg:bg-white lg:border-t-0 lg:border-r lg:pt-[88px]">
+    <div className="max-w-md mx-auto px-4 pb-28 lg:max-w-4xl lg:pl-60 lg:pb-10" data-testid="youth-player-home">
+      <nav className="fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 safe-nav lg:inset-x-auto lg:left-0 lg:top-0 lg:w-52 lg:z-10 lg:bg-white lg:border-t-0 lg:border-r lg:pt-[88px]">
         <BottomTabs tabs={tabs} active={tab} onChange={(t) => { setTab(t); window.scrollTo(0, 0); }} />
       </nav>
       {(!guideSeen || guideOpen) && (
@@ -14716,17 +14741,19 @@ function YouthPlayerHome({ orgId, player, setMyPlayer, onLogout }) {
           }}
         />
       )}
-      <p className="text-sm font-bold text-slate-600 mb-3">{player.name} さん</p>
+      <div className="-mx-4 mb-1 bg-orange-500 px-4 pb-4 pt-1 text-white sm:mx-0">
+        <h2 className="text-[22px] font-bold leading-tight">{player.name} さん</h2>
+      </div>
       {tab === "note" && <YouthNoteForm key={player.id} orgId={orgId} player={player} onSaved={onSaved} guardianCount={guardianCount} />}
       {tab === "history" && (
         <div className="card-flush">
-          <p className="px-4 pt-4 pb-2 text-sm font-bold text-slate-700">これまでの練習ノート</p>
+          <p className="px-4 pt-4 pb-2 heading">これまでの練習ノート</p>
           <YouthNotesList reports={player.reports} stamps={childStamps} />
         </div>
       )}
       {tab === "food" && (
         <div className="space-y-3">
-          <p className="text-sm font-bold text-slate-700">栄養の動画</p>
+          <p className="heading">栄養の動画</p>
           <NutritionVideoList videos={videos} />
         </div>
       )}
@@ -14781,7 +14808,7 @@ function YouthTeamList({ players, selectedId, onSelect }) {
         ))}
       </div>
       <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
-        <p className="text-sm font-bold text-slate-700">{view === "injured" ? "怪我人" : "復帰者を含む"} {shown.length}名</p>
+        <p className="text-base font-bold text-slate-900">{view === "injured" ? "怪我人" : "復帰者を含む"} {shown.length}名</p>
         <p className="text-xs text-slate-500">今日の記録 {recorded}/{shown.length}</p>
       </div>
       <ul className="divide-y divide-slate-100">
@@ -14870,14 +14897,14 @@ function GuardianBroadcastBox({ players }) {
   };
   return (
     <div className="border-t border-slate-200 px-4 py-3" data-testid="guardian-broadcast">
-      <button onClick={() => setOpen((v) => !v)} className="w-full flex items-center justify-between text-sm font-bold text-slate-700 min-h-[36px]">
+      <button onClick={() => setOpen((v) => !v)} className="w-full flex items-center justify-between heading min-h-[36px]">
         <span className="flex items-center gap-1.5">保護者に一斉に声をかける</span>
         {open ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
       </button>
       {open && (
         <div className="mt-2 space-y-2">
           <textarea value={text} onChange={(e) => setText(e.target.value)} rows={3} className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
-          <button onClick={send} disabled={busy} className="w-full min-h-[44px] rounded-lg bg-blue-600 text-white text-sm font-bold disabled:opacity-40">
+          <button onClick={send} disabled={busy} className="btn-main bg-blue-600">
             {busy ? "送っています..." : "送る"}
           </button>
           {msg && <p className="text-xs text-slate-600">{msg}</p>}
@@ -14892,7 +14919,7 @@ function YouthNotesPanel({ player }) {
   const stamps = useYouthNoteStamps(player.id, true);
   return (
     <div className="card-flush" data-testid="youth-notes-panel">
-      <p className="px-4 pt-4 pb-2 text-sm font-bold text-slate-700">練習ノート</p>
+      <p className="px-4 pt-4 pb-2 heading">練習ノート</p>
       <YouthNotesList reports={player.reports} limit={60} stamps={stamps} />
     </div>
   );
@@ -14995,7 +15022,7 @@ function YouthFamilyPanel({ orgId, player, setCoachPlayers }) {
     <div className="space-y-4" data-testid="youth-family-panel">
       {error && <p className="text-xs text-red-500">{error}</p>}
       <div className={card}>
-        <p className="text-sm font-bold text-slate-700">保護者</p>
+        <p className="text-base font-bold text-slate-900">保護者</p>
         {links.length ? (
           <ul className="space-y-1">
             {links.map((l) => (
@@ -15029,7 +15056,7 @@ function YouthFamilyPanel({ orgId, player, setCoachPlayers }) {
 
       <div className={card}>
         <div className="flex items-center justify-between gap-2">
-          <p className="text-sm font-bold text-slate-700">保護者とのやり取り</p>
+          <p className="text-base font-bold text-slate-900">保護者とのやり取り</p>
           {player.guardianSupportStatus && (
             <div className="flex gap-1">
               {["unresolved", "resolved"].map((s) => (
@@ -15127,7 +15154,7 @@ function ConsultRequestForm({ title, onSubmit, polite = true }) {
   };
   return (
     <div className="card" data-testid="consult-request">
-      <button onClick={() => setOpen((v) => !v)} className="w-full flex items-center justify-between text-sm font-bold text-slate-700 min-h-[36px]">
+      <button onClick={() => setOpen((v) => !v)} className="w-full flex items-center justify-between heading min-h-[36px]">
         <span className="flex items-center gap-1.5">{title}</span>
         {open ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
       </button>
@@ -15143,7 +15170,7 @@ function ConsultRequestForm({ title, onSubmit, polite = true }) {
           <p className="text-xs text-slate-500" data-testid="consult-doctor-notice">{YOUTH_NOTICE_DOCTOR}</p>
           <textarea value={note} onChange={(e) => setNote(e.target.value.slice(0, 1000))} rows={3} placeholder="相談したいこと" className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
           <input value={preferred} onChange={(e) => setPreferred(e.target.value.slice(0, 200))} placeholder="希望の日時（なくてもかまいません）" className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
-          <button onClick={submit} disabled={busy} className="w-full min-h-[44px] rounded-lg bg-blue-600 text-white text-sm font-bold disabled:opacity-40">
+          <button onClick={submit} disabled={busy} className="btn-main bg-blue-600">
             {busy ? "送っています..." : "申し込む"}
           </button>
           {msg && <p className="text-xs text-slate-600">{msg}</p>}
@@ -15180,7 +15207,7 @@ function NutritionVideosSetting({ orgId }) {
   };
   return (
     <div className="card" data-testid="nutrition-setting">
-      <button onClick={() => setOpen((v) => !v)} className="w-full flex items-center justify-between text-sm font-bold text-slate-700 min-h-[36px]">
+      <button onClick={() => setOpen((v) => !v)} className="w-full flex items-center justify-between heading min-h-[36px]">
         <span className="flex items-center gap-1.5">栄養の動画（{videos.length}）</span>
         {open ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
       </button>
@@ -15196,7 +15223,7 @@ function NutritionVideosSetting({ orgId }) {
           </ul>
           <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="題名" className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
           <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://www.youtube.com/watch?v=..." className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
-          <button onClick={add} className="w-full min-h-[40px] rounded-lg bg-blue-600 text-white text-sm font-bold">追加する</button>
+          <button onClick={add} className="btn-main bg-blue-600">追加する</button>
           {msg && <p className="text-xs text-red-500">{msg}</p>}
         </div>
       )}
@@ -15238,8 +15265,8 @@ function setGuardianSession(on) {
 
 function GuardianShell({ children, onExit }) {
   return (
-    <div className="min-h-screen bg-slate-100 flex flex-col" data-testid="guardian-app">
-      <header className="bg-slate-900 text-white sticky top-0 z-20 safe-top safe-x">
+    <div className="min-h-screen bg-white flex flex-col" data-testid="guardian-app">
+      <header className="bg-orange-500 text-white sticky top-0 z-20 safe-top safe-x">
         <div className="max-w-2xl mx-auto flex items-center justify-between gap-2 px-4 pb-3">
           <span className="flex items-center gap-2 font-bold text-lg">
             <Flame className="text-orange-400" size={22} /> RE:SPRINT
@@ -15317,7 +15344,7 @@ function GuardianJoin({ initialCode, onJoined, onCancel }) {
   return (
     <div className="max-w-md mx-auto px-4 py-6 space-y-4" data-testid="guardian-join">
       <div className="card space-y-3">
-        <p className="text-base font-bold text-slate-800">保護者の登録</p>
+        <p className="heading">保護者の登録</p>
         {!checked ? (
           <>
             <input
@@ -15328,7 +15355,7 @@ function GuardianJoin({ initialCode, onJoined, onCancel }) {
               className="w-full border border-slate-300 rounded-lg px-3 py-3 text-lg font-mono tracking-widest"
               data-testid="guardian-code"
             />
-            <button onClick={() => check()} disabled={busy} className="w-full min-h-[48px] rounded-xl bg-blue-600 text-white font-bold disabled:opacity-40">
+            <button onClick={() => check()} disabled={busy} className="btn-main bg-blue-600">
               {busy ? "確認しています..." : "次へ"}
             </button>
           </>
@@ -15344,7 +15371,7 @@ function GuardianJoin({ initialCode, onJoined, onCancel }) {
               className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
               data-testid="guardian-name"
             />
-            <button onClick={join} disabled={busy} className="w-full min-h-[48px] rounded-xl bg-blue-600 text-white font-bold disabled:opacity-40" data-testid="guardian-join-submit">
+            <button onClick={join} disabled={busy} className="btn-main bg-blue-600" data-testid="guardian-join-submit">
               {busy ? "登録しています..." : "登録する"}
             </button>
           </>
@@ -15441,9 +15468,9 @@ function GuardianHome({ onAddChild, onExit }) {
   const tabs = [
     { key: "notes", label: "練習ノート", icon: BookOpen },
     { key: "chat", label: "やり取り", icon: MessageCircle },
-    { key: "food", label: "栄養", icon: Youtube },
+    { key: "food", label: "栄養", icon: PlateIcon },
     { key: "consult", label: "相談", icon: Stethoscope },
-    { key: "more", label: "その他", icon: MoreHorizontal },
+    { key: "more", label: "その他", icon: MoreIcon },
   ];
   return (
     <div className="max-w-2xl mx-auto px-4 pt-4 pb-28 space-y-4" data-testid="guardian-home">
@@ -15457,7 +15484,7 @@ function GuardianHome({ onAddChild, onExit }) {
           }}
         />
       )}
-      <nav className="fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 safe-nav">
+      <nav className="fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 safe-nav">
         <BottomTabs tabs={tabs} active={tab} onChange={(t) => { setTab(t); window.scrollTo(0, 0); }} />
       </nav>
       {children.length > 1 ? (
@@ -15469,12 +15496,12 @@ function GuardianHome({ onAddChild, onExit }) {
           ))}
         </div>
       ) : (
-        <p className="text-sm font-bold text-slate-700">{child.name} さん</p>
+        <p className="text-base font-bold text-slate-900">{child.name} さん</p>
       )}
       {error && <p className="text-xs text-red-500">{error}</p>}
       {tab === "notes" && (
         <div className="card-flush">
-          <p className="px-4 pt-4 pb-2 text-sm font-bold text-slate-700">練習ノート</p>
+          <p className="px-4 pt-4 pb-2 heading">練習ノート</p>
           {notes.length ? (
             <ul className="divide-y divide-slate-100" data-testid="guardian-notes">
               {notes.map((r) => (
@@ -15494,7 +15521,7 @@ function GuardianHome({ onAddChild, onExit }) {
       )}
       {tab === "chat" && (
         <div className="card space-y-3" data-testid="guardian-chat">
-          <p className="text-sm font-bold text-slate-700">指導者とのやり取り</p>
+          <p className="text-base font-bold text-slate-900">指導者とのやり取り</p>
           <ul className="space-y-2">
             {messages.map((m) => (
               <li key={m.id} className={`flex ${m.sender === "guardian" ? "justify-end" : "justify-start"}`}>
@@ -15524,7 +15551,7 @@ function GuardianHome({ onAddChild, onExit }) {
       )}
       {tab === "food" && (
         <div className="space-y-3">
-          <p className="text-sm font-bold text-slate-700">栄養の動画</p>
+          <p className="heading">栄養の動画</p>
           <NutritionVideoList videos={videos} />
         </div>
       )}
