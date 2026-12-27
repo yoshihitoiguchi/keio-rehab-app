@@ -8,7 +8,7 @@
 // ============================================================
 import puppeteer from "puppeteer-core";
 import { spawn, execSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const ROOT = new URL("../../", import.meta.url).pathname;
@@ -386,7 +386,7 @@ try {
     await shot("gate-report");
     await clickText(p, "使い方", "nav button"); await sleep(500);
     t = await text(p);
-    ok(t.includes("PHASE は復帰までの段階") && t.includes("PHASE 1 から PHASE 10") && t.includes("GATE は次の PHASE に進む条件") && t.includes("何をやればいいかわからない日に取り組むトレーニングです") && !t.includes("補助トレーニングも休みます"), "使い方に、PHASE・GATE・補助トレーニングの説明が1つずつ出る");
+    ok(t.includes("PHASE は、いまいる場所") && t.includes("PHASE 1 から PHASE 10") && t.includes("GATE は、次の PHASE に進む条件") && t.includes("何をやればいいかわからない日に取り組むトレーニングです") && !t.includes("補助トレーニングも休みます"), "使い方に、PHASE・GATE・補助トレーニングの説明が1つずつ出る");
     const shots = await p.$$eval('[data-testid="guide-shot"]', (a) => a.map((n) => n.complete && n.naturalWidth > 0));
     ok(shots.length === (await p.$$('[data-testid="guide-title"]')).length && shots.every(Boolean), "使い方のどの項目にも、実際の画面の写真が出る " + shots.length);
     await shot("gate-guide");
@@ -536,8 +536,7 @@ try {
     await playerLogin(p);
     let t = await text(p);
     ok(t.includes("練習日誌を記録する") && !t.includes("Strength / Eccentric") && !t.includes("続ける"), "使い方タブ：設定のないプロトコルの選手には、続ける種目の説明が出ない");
-    const nums = await p.$$eval('[data-testid="guide-title"]', (a) => a.map((n) => n.innerText.trim().split(".")[0]));
-    ok(nums.join() === "1,2,3,4,5,6,7,8,9", "使い方の番号は 1〜9 で続く " + nums.join());
+    ok(!(await p.$('[data-testid="guide-rule"]')), "使い方タブ：設定のないプロトコルでは、続ける種目の見出しも出ない");
     await clickText(p, "ホーム", "nav button"); await sleep(500);
     t = await text(p);
     ok(!t.includes("Strength / Eccentric") && !t.includes("から最後まで続ける") && !t.includes("ことを確認しました"), "ホーム：案内・ロードマップの2本目の線・確認のチェックが出ない");
@@ -2383,7 +2382,7 @@ try {
     const open = async (phase, opt) => {
       const st = makeState({ phase, injuryDaysAgo: 20 });
       st.protocolRows = rows; st.exerciseRows = [...exercises, ...extra].sort((a, b) => a.sort_order - b.sort_order);
-      st.checks = [{ id: 1, player_id: "p-1", phase_number: phase, item_index: 0, checker_role: "self", result: true, created_at: iso(now) }];
+      st.checks = conditions.map((_, i) => ({ id: i + 1, player_id: "p-1", phase_number: phase, item_index: i, checker_role: "self", result: true, created_at: iso(now) }));
       st.messages = [
         { id: 5, player_id: "p-1", sender: "player", content: "フォームを見てください", is_read: true, created_at: iso(now) },
         { id: 6, player_id: "p-1", sender: "staff", staff_role: "trainer", content: "確認しました！", is_read: true, created_at: iso(now) },
@@ -2394,46 +2393,42 @@ try {
       return p;
     };
     const tab = async (p, label) => { await clickText(p, label, "nav button"); await sleep(900); await p.addStyleTag({ content: "nav{opacity:0!important}" }); };
-    // from の上端から to の下端までを、画面の幅いっぱいで切り取る
-    const crop = async (p, name, from, to, { top = 12, bottom = 12 } = {}) => {
-      const r = await p.evaluate((a, b) => {
-        const find = (q) => (q.startsWith("text:") ? [...document.querySelectorAll("body *")].find((n) => n.innerText?.includes(q.slice(5)) && ![...n.children].some((c) => c.innerText?.includes(q.slice(5)))) : document.querySelector(q));
-        const x = find(a), y = find(b);
-        if (!x || !y) throw new Error("写真の範囲が見つからない: " + a + " / " + b);
-        return { y: x.getBoundingClientRect().top + window.scrollY, end: y.getBoundingClientRect().bottom + window.scrollY };
-      }, from, to);
-      const y = Math.max(0, r.y - top);
-      await p.screenshot({ path: `${process.env.GUIDE_DIR}/${name}.webp`, type: "webp", quality: 82, clip: { x: 0, y, width: 390, height: r.end - y + bottom }, captureBeyondViewport: true });
-      ok(r.end > r.y, `写真 ${name}（高さ ${Math.round(r.end - y + bottom)}）`);
+    // from の上端から to の下端までを、画面の幅いっぱいで切り取る。marks は番号を付ける場所（写真の中の位置を % で残す）
+    const allMarks = {};
+    const crop = async (p, name, from, to, { top = 12, bottom = 12, marks = [] } = {}) => {
+      const r = await p.evaluate((a, b, ms) => {
+        const all = (q) => (q.startsWith("text:") ? [...document.querySelectorAll("body *")].filter((n) => n.innerText?.includes(q.slice(5)) && ![...n.children].some((c) => c.innerText?.includes(q.slice(5)))) : [...document.querySelectorAll(q)]);
+        const box = (q) => { const n = all(q)[0]; if (!n) throw new Error("写真の範囲が見つからない: " + q); return n.getBoundingClientRect(); };
+        const x = box(a), y = box(b), sy = window.scrollY;
+        return { y: x.top + sy, end: y.bottom + sy, marks: ms.map(([q, side]) => { const m = all(q).map((n) => n.getBoundingClientRect()).find((c) => c.top >= x.top - 20 && c.top <= y.bottom); return { x: side === "beside" ? m.right + 22 : side === "right" ? m.right : m.left, y: m.top + sy + (side === "right" ? 0 : Math.min(m.height / 2, 24)) }; }) };
+      }, from, to, marks);
+      const y = Math.max(0, r.y - top), height = r.end - y + bottom;
+      await p.screenshot({ path: `${process.env.GUIDE_DIR}/${name}.webp`, type: "webp", quality: 82, clip: { x: 0, y, width: 390, height }, captureBeyondViewport: true });
+      if (marks.length) allMarks[name] = r.marks.map((m) => ({ x: +((m.x / 390) * 100).toFixed(1), y: +(((m.y - y) / height) * 100).toFixed(1) }));
+      ok(r.end > r.y, `写真 ${name}（高さ ${Math.round(height)}）`);
     };
     const p = await open(3);
     await tab(p, "ホーム");
-    await crop(p, "phase", '[data-testid="phase-track"]', '[data-testid="phase-track"]');
-    await crop(p, "gate", "#gate-panel h4", "#gate-panel .divide-y > div:last-child");
-    await tab(p, "補助トレ");
-    await crop(p, "support", "text:補助トレーニング（", "text:PHASE 3 導入・", { bottom: 52 });
+    await crop(p, "phase", '[data-testid="phase-track"]', "text:両脚Strength", { top: 20, bottom: 18 });
+    await p.evaluate(() => document.querySelector("#gate-panel label input[type=checkbox]")?.click());
+    await sleep(300);
+    await crop(p, "gate", "#gate-panel h4", "text:確認して次のPHASEへ進む", { top: 20, bottom: 24, marks: [["#gate-panel .divide-y > div:first-child button", "right"], ["text:確認して次のPHASEへ進む", "left"]] });
     await tab(p, "練習日誌");
-    await crop(p, "sos", '[data-testid="sos-button"]', '[data-testid="sos-button"]');
+    await p.addStyleTag({ content: ".sticky{position:static!important}" });
     await p.evaluate(() => {
       const el = document.querySelector("#diary-text");
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(el, "ジョグ20分、スクワット5回×3セット\n接地は先週より軽く感じた。");
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(el, el.placeholder.replace(/^例）\s*/, ""));
       el.dispatchEvent(new Event("input", { bubbles: true }));
       document.activeElement?.blur();
     });
     await sleep(300);
-    await p.addStyleTag({ content: ".sticky{position:static!important}" });
-    await crop(p, "diary", "text:今日の練習日誌", '[aria-label="気分 1"]');
+    await crop(p, "diary", '[data-testid="diary-switch"]', '[aria-label="気分 1"]', { bottom: 24, marks: [['[data-testid="sos-button"]', "right"], ["#diary-text", "right"], ["text:写真・動画を付ける", "beside"], ['[data-testid="fatigue"]', "right"]] });
     await clickText(p, "連絡", '[data-testid="diary-switch"] button'); await sleep(600);
-    await crop(p, "chat", '[data-testid="diary-switch"]', "text:確認しました！");
-    await tab(p, "面談");
-    await crop(p, "meeting", "text:面談を申し込む", "button.w-full.border-slate-300");
-    await tab(p, "その他");
-    await crop(p, "injury", "text:受傷日", "text:日経過しています", { bottom: 4 });
-    const q = await open(5);
+    await crop(p, "chat", '[data-testid="diary-switch"]', "text:写真・動画を添付", { bottom: 24, marks: [['[data-testid="diary-switch"] button:nth-child(2)', "beside"], ["text:写真・動画を添付", "beside"]] });
+    const q = await open(4);
     await tab(q, "補助トレ");
-    await crop(q, "continue", "text:Bilateral RDL", "text:次のステップ：");
-    const n = await open(5, { skipNotify: false });
-    await crop(n, "notify", "text:通知をオンにしてください", "text:通知を受け取る", { top: 24, bottom: 6 });
+    await crop(q, "support", "text:Bilateral RDL", "text:次のステップ：", { top: 24, bottom: 28, marks: [["text:動きを見る", "beside"], ["text:やった", "right"], ["text:ステップ 1/", "right"]] });
+    writeFileSync(`${process.env.GUIDE_DIR}/marks.json`, JSON.stringify(allMarks, null, 2) + "\n");
   });
 } finally {
   try { await browser?.close(); } catch {}

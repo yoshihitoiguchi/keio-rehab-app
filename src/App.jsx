@@ -3,6 +3,7 @@ import { SentStamp,
   TrackLap, TrackCorner, LogoMark, Wordmark, MoodFace,
   TrackIcon, BarbellIcon, NoteIcon, TalkIcon, WhistleIcon, MoreIcon, BibIcon, StepsIcon, DateIcon, PlateIcon,
 } from "./brand.jsx";
+import GUIDE_MARKS from "./guide/marks.json";
 import {
   Activity,
   ClipboardList,
@@ -357,7 +358,7 @@ function errText(err) {
 
 // 画面右上に表示するビルド識別子。
 // デプロイが反映されているかを一目で確認するためのもの。
-const APP_BUILD = "v15.79";
+const APP_BUILD = "v15.80";
 // 種目の動画の「共通の動画」を書き換えられる組織（v51。ほかの組織の指導者が登録した動画は、その組織にだけ出る）。
 // 新しい組織のひな形でもあるので、管理者画面から削除できない（v61）
 const VIDEO_MASTER_ORG = "keiotf";
@@ -9115,35 +9116,69 @@ const PLAYER_TAB_DEFS = [
   { key: "more", label: "その他", icon: MoreIcon },
 ];
 
-// 使い方の写真は、実際の画面を撮ったもの（src/guide/*.webp）。画面を変えたら `npm run guide:shots` で撮り直す
+// 使い方の写真は、実際の画面を撮ったもの（src/guide/*.webp）。写真の上の番号の位置は marks.json。
+// 画面を変えたら `npm run guide:shots` で、写真と番号をまとめて撮り直す
 const GUIDE_SHOTS = import.meta.glob("./guide/*.webp", { eager: true, import: "default" });
 
-function GuideCard({ n, title, tab, children, shot, alt }) {
-  const t = PLAYER_TAB_DEFS.find((d) => d.key === tab);
-  const Icon = t?.icon;
-  const src = GUIDE_SHOTS[`./guide/${shot}.webp`];
+function GuideMark({ n, className = "", style }) {
   return (
-    <div className="card-flush">
-      <div className="px-4 sm:px-5 py-5">
-        <p className="heading" data-testid="guide-title">
-          <span className="font-num mr-1.5 text-[40px] leading-none text-orange-500">{n}.</span> {title}
-        </p>
-        {t && (
-          <p className="mt-1.5 flex items-center gap-1.5 text-[13px] font-bold text-orange-500">
-            <Icon size={18} /> {t.label}
-          </p>
-        )}
-        <div className="text-sm text-slate-600 leading-relaxed mt-2 space-y-1">{children}</div>
-        {src && (
-          <img
-            src={src}
-            alt={`画面の例：${alt}`}
-            className="mt-4 block w-full max-w-[420px] rounded-lg border border-slate-300"
-            data-testid="guide-shot"
-          />
-        )}
+    <span
+      style={style}
+      className={`font-num flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-orange-500 pr-0.5 text-[20px] leading-none text-white ${className}`}
+    >
+      {n}
+    </span>
+  );
+}
+
+// 写真の番号と、下の説明の番号をそろえる。bleed は、画面の端から端まで敷く写真（トラック）
+function GuideShot({ name, alt, bleed, notes = [] }) {
+  const src = GUIDE_SHOTS[`./guide/${name}.webp`];
+  const marks = GUIDE_MARKS[name] || [];
+  return (
+    <>
+      <div className={bleed ? "mt-4" : "mt-4 bg-slate-200 px-7 py-6"}>
+        <div className={`relative mx-auto ${bleed ? "" : "max-w-[390px]"}`}>
+          <img src={src} alt={alt} className={`block w-full ${bleed ? "" : "rounded-xl"}`} data-testid="guide-shot" />
+          {marks.map((m, i) => (
+            <GuideMark
+              key={i}
+              n={i + 1}
+              className="absolute -translate-x-1/2 -translate-y-1/2 ring-2 ring-white"
+              style={{ left: `${m.x}%`, top: `${m.y}%` }}
+            />
+          ))}
+        </div>
       </div>
-    </div>
+      {notes.length > 0 && (
+        <ol className="space-y-3 px-4 pt-5 sm:px-5">
+          {notes.map((t, i) => (
+            <li key={i} className="flex gap-3 text-[15px] leading-7 text-slate-900">
+              <GuideMark n={i + 1} />
+              <span>{t}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+    </>
+  );
+}
+
+function GuideSection({ title, tab, lead, foot, children }) {
+  const t = PLAYER_TAB_DEFS.find((d) => d.key === tab);
+  const Icon = t.icon;
+  return (
+    <section className="card-flush pb-6 pt-4">
+      <div className="px-4 sm:px-5">
+        <p className="flex items-center gap-1.5 text-[13px] font-bold text-orange-500">
+          <Icon size={18} /> {t.label}
+        </p>
+        <h3 className="mt-1 text-[26px] font-bold leading-snug text-slate-900" data-testid="guide-title">{title}</h3>
+        {lead && <p className="mt-2 text-[15px] leading-7 text-slate-900">{lead}</p>}
+      </div>
+      {children}
+      {foot && <p className="px-4 pt-4 text-sm leading-relaxed text-slate-600 sm:px-5">{foot}</p>}
+    </section>
   );
 }
 
@@ -9161,74 +9196,86 @@ function UsageGuideTab({ protocol, onReachEnd }) {
   }, []);
   // 「続ける種目」の説明は、その設定を持つプロトコルの選手にだけ出す
   const rule = protocol?.continueRule ?? null;
-  const total = protocol ? phaseCountOf(protocol) : 0;
-  let no = 0;
   return (
     <>
-      <div className="card">
-        <p className="text-lg font-bold text-slate-800">
-          使い方
-        </p>
-        <p className="text-sm text-slate-600 mt-1 leading-relaxed">
-          画面の下のタブで切り替えます。写真は画面の例です。
-        </p>
-      </div>
+      <GuideSection title="練習日誌を記録する" tab="report" foot="書けなかった日は、上の日付を選べばあとから書けます。">
+        <GuideShot
+          name="diary"
+          alt="練習日誌の画面"
+          notes={[
+            "すぐに連絡がほしいときは SOS。指導者に通知が届きます。",
+            "今日のメニューと、気づいたこと。",
+            "見てほしい動きは、写真か動画で。",
+            "疲労・睡眠・気分は、選ぶだけです。",
+          ]}
+        />
+      </GuideSection>
 
-      <GuideCard n={++no} title="練習日誌を記録する" tab="report" shot="diary" alt="練習日誌の記入欄">
-        <p>「今日のメニューと気づき」に、やった練習と感じたことを書きます。写真や動画も付けられます。</p>
-        <p>続けて、疲労・睡眠・気分・痛みなどを選んで記録します。</p>
-        <p>書きかけでアプリを閉じても、続きから書けます。書けなかった日の分も、日付を選んであとから記録できます。</p>
-      </GuideCard>
-
-      <GuideCard n={++no} title="困ったときは SOS" tab="report" shot="sos" alt="練習日誌の SOS ボタン">
-        <p>強い不安や痛みがあるときは、練習日誌の「SOS すぐに連絡がほしい」を押すと、すぐに指導者に伝わります。</p>
-      </GuideCard>
+      <GuideSection title="指導者に連絡する" tab="report" foot="返信が来ると、下のタブに赤い数字が付きます。">
+        <GuideShot
+          name="chat"
+          alt="指導者とのチャットの画面"
+          notes={["練習日誌の上の「連絡」を押すと、チャットに切り替わります。", "写真や動画も送れます。"]}
+        />
+      </GuideSection>
 
       {/* PHASE（いまいる段階）と GATE（次へ進む条件）は、混ざらないように1つずつ説明する。怪我をしていない選手には出さない */}
       {protocol && (
         <>
-          <GuideCard n={++no} title="PHASE は復帰までの段階" tab="home" shot="phase" alt="復帰までの1周を PHASE で区切ったトラック">
-            <p>復帰までの道のりを、PHASE 1 から PHASE {total} に分けています。ホームのトラックの大きな数字が、いまいる PHASE です。</p>
-          </GuideCard>
+          <GuideSection
+            title="PHASE は、いまいる場所"
+            tab="home"
+            lead={`復帰までを1周として、PHASE 1 から PHASE ${phaseCountOf(protocol)} に分けています。大きな数字が、いまの PHASE です。`}
+          >
+            <GuideShot name="phase" alt="ホームのトラック。いまの PHASE が大きな数字で出る" bleed />
+          </GuideSection>
 
-          <GuideCard n={++no} title="GATE は次の PHASE に進む条件" tab="home" shot="gate" alt="GATE の条件と「できた」のボタン">
-            <p>ホームに並ぶ条件が GATE です。できるようになったら「できた」を押します。</p>
-            <p>全部そろったら「確認して次のPHASEへ進む」を押します。</p>
-            <p>{GATE_ONLY_TEXT}</p>
-          </GuideCard>
+          <GuideSection title="GATE は、次の PHASE に進む条件" tab="home" foot={GATE_ONLY_TEXT}>
+            <GuideShot
+              name="gate"
+              alt="GATE の条件の画面"
+              notes={["条件ができるようになったら「できた」を押します。", "全部そろうと、次の PHASE へ進めます。"]}
+            />
+          </GuideSection>
 
-          <GuideCard n={++no} title="補助トレーニング" tab="menu" shot="support" alt="補助トレーニングの種目の一覧">
-            <p>{SUPPORT_TEXT}</p>
-            <p>いまの PHASE の種目と、これまでの PHASE でやってきた種目が並びます。</p>
-            <p>体重や基準タイムを入れると、「+10%BW」「@82%」などが実際の重さ・タイムに換算されます。</p>
-          </GuideCard>
+          <GuideSection title="補助トレーニング" tab="menu" lead={SUPPORT_TEXT}>
+            <GuideShot
+              name="support"
+              alt="補助トレーニングの種目の画面"
+              notes={["やり方を動画で確かめます。", "終わったら「やった」を押します。", "負荷の段階です。緑が、いまのところ。"]}
+            />
+          </GuideSection>
         </>
       )}
 
       {rule && (
-        <GuideCard n={++no} title={rule.title} tab="menu" shot="continue" alt="種目ごとの負荷のステップ">
-          <p>{rule.text}</p>
-          <p>PHASE {rule.fromPhase} 以降、「補助トレ」の一番上にいつも表示されます。種目ごとの「ステップ」が、負荷を上げていく段階です。</p>
-        </GuideCard>
+        <section className="card">
+          <h3 className="heading" data-testid="guide-rule">{rule.title}</h3>
+          <p className="mt-2 text-[15px] leading-7 text-slate-900">{rule.text}</p>
+        </section>
       )}
 
-      <GuideCard n={++no} title="指導者と連絡をとる" tab="report" shot="chat" alt="指導者とのチャット">
-        <p>「練習日誌」タブの上の「連絡」で、指導者とメッセージをやりとりできます。写真・動画は「日誌」に付けます。指導者から返信があると、タブに赤い数字が付きます。</p>
-      </GuideCard>
-
-      <GuideCard n={++no} title="面談の申し込み・予約" tab="chat" shot="meeting" alt="面談を申し込むボタン">
-        <p>話を聞いてほしいときは「面談」タブの「面談を申し込む」から。指導者に通知が届きます。</p>
-        <p>公開されている面談の枠があれば、同じタブの「面談予約」から選べます。受傷から2週間たっても面談がまだのときは、ホームに案内が出ます。</p>
-      </GuideCard>
-
-      <GuideCard n={++no} title="通知をオンにする" tab="more" shot="notify" alt="通知をオンにする画面">
-        <p>指導者から返信が来たとき・面談が決まったときに、スマホに通知が届きます。最初に出る画面で「通知を受け取る」を押してください。</p>
-        <p>通知には内容は表示されません。あとから「その他」タブで切り替えられます。</p>
-      </GuideCard>
-
-      <GuideCard n={++no} title="受傷日を登録する" tab="more" shot="injury" alt="受傷日の入力欄">
-        <p>「その他」で受傷日を登録すると、同じ受傷の先輩たちが最後の PHASE に入るまでの平均期間が表示されます。</p>
-      </GuideCard>
+      <section className="card">
+        <h3 className="heading">ほかにできること</h3>
+        <dl className="mt-3 divide-y divide-slate-200">
+          {[
+            ["chat", "面談を申し込む", "公開中の枠があれば、その場で予約できます。"],
+            ["more", "通知を受け取る", "返信や面談の決定が、スマホに届きます。内容は表示されません。"],
+            ["more", "受傷日を登録する", "同じ受傷の先輩が最後の PHASE に入るまでの平均期間が出ます。"],
+          ].map(([key, name, text]) => {
+            const t = PLAYER_TAB_DEFS.find((d) => d.key === key);
+            return (
+              <div key={name} className="py-4">
+                <dt className="flex items-baseline justify-between gap-3">
+                  <span className="text-[17px] font-bold text-slate-900">{name}</span>
+                  <span className="shrink-0 text-[13px] font-bold text-orange-500">{t.label}</span>
+                </dt>
+                <dd className="mt-1 text-sm leading-relaxed text-slate-600">{text}</dd>
+              </div>
+            );
+          })}
+        </dl>
+      </section>
 
       {/* ここまで読んだことを知るための目印。スマホのブラウザでは、ここで「ホーム画面に追加」の画面に切り替わる */}
       <div ref={endRef} className="h-px" aria-hidden="true" />
