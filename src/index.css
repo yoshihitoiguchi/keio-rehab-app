@@ -26,7 +26,7 @@
     @apply px-4 py-6;
   }
   .notice {
-    @apply bg-slate-100 px-4 py-6 sm:rounded-2xl;
+    @apply bg-amber-100 px-4 py-6 sm:rounded-2xl;
   }
   .card-flush {
     @apply overflow-hidden;
@@ -77,9 +77,27 @@
 .lap-run {
   transition: stroke-dasharray 900ms cubic-bezier(0.3, 0, 0.1, 1);
 }
+/* 送信したときの判子 */
+.stamp-in {
+  transform: rotate(-9deg);
+  animation: stamp-in 260ms cubic-bezier(0.2, 0, 0.2, 1);
+}
+@keyframes stamp-in {
+  from {
+    opacity: 0;
+    transform: rotate(-2deg) scale(1.6);
+  }
+}
+/* 押したことが分かるように */
+button:active:not(:disabled) {
+  opacity: 0.75;
+}
 @media (prefers-reduced-motion: reduce) {
   .lap-run {
     transition: none;
+  }
+  .stamp-in {
+    animation: none;
   }
 }
 
