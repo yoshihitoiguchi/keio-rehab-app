@@ -1836,6 +1836,62 @@ try {
     ok(t.includes("面談履歴（3件）"), "面談履歴に追加した面談が並ぶ");
     ok(await noOverflow(c) && c.errs.length === 0, "横にはみ出さない・例外なし " + c.errs.join("|"));
   });
+  await step("過去の日の練習日誌をあとから書く（v15.73）", async () => {
+    const ldt = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    const ago = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return ldt(d); };
+    const at = (n) => iso(new Date(Date.now() - n * 86400000));
+    const st = makeState({ injuryDaysAgo: 20 });
+    st.reports = [
+      { id: 1, player_id: "p-1", date: ago(4), vas: 6, mental: 3, fatigue: 2, sleep_quality: 6, created_at: at(4) },
+      { id: 2, player_id: "p-1", date: ago(1), vas: 2, mental: 4, fatigue: 5, sleep_quality: 8, created_at: at(1) },
+    ];
+    const p = await newPage(st);
+    await playerLogin(p);
+    // 2日前の書きかけが残っている端末
+    await p.evaluate((d) => localStorage.setItem("resprint.draft.report.p-1", JSON.stringify({ date: d, condition: "good", vas: 4, honne: "途中まで" })), ago(2));
+    const tabName = async () => p.$$eval("nav button", (bs) => { const b = bs.find((n) => /日報|練習日誌/.test(n.innerText)); b.click(); return b.innerText; });
+    await tabName(); await sleep(500);
+    const pick = async (n) => { await p.click(`[data-testid="diary-dates"] [data-date="${ago(n)}"]`); await sleep(300); };
+    const val = (tid) => p.$eval(`input[data-testid="${tid}"]`, (r) => r.value);
+    ok((await p.$$('[data-testid="diary-dates"] [data-date]')).length === 7 && (await val("vas")) === "2", "直近7日の日付が並び、最初は今日（前回の値から）");
+    ok((await p.$eval(`[data-date="${ago(2)}"]`, (n) => n.innerText)).includes("途中"), "日をまたいだ書きかけの日に「途中」と出る");
+    await pick(2);
+    ok((await p.$eval('textarea[aria-label="練習日誌"]', (n) => n.value)) === "途中まで" && (await val("vas")) === "4", "その日を選ぶと、書きかけの続きから書ける");
+    await pick(1);
+    ok(!!(await p.$('[data-testid="past-recorded"]')) && !(await p.$('[data-testid="daily-submit"]')), "記録済みの過去の日は「記録済み」と出て、二重に書けない");
+    await pick(3);
+    ok((await val("vas")) === "6" && (await p.$eval('[data-testid="report-prefill-note"]', (n) => n.innerText)).includes(`${Number(ago(4).slice(8, 10))}）`), "過去の日は、その日より前の記録の値から始まる");
+    if (process.env.SHOT_DIR) await p.screenshot({ path: process.env.SHOT_DIR + "/past-diary.png" });
+    ok(await noOverflow(p), "横にはみ出さない");
+    await clickText(p, "体調 良い"); await p.type('textarea[aria-label="練習日誌"]', "あとから書いた");
+    await p.click('[data-testid="daily-submit"]'); await sleep(1200);
+    const sent = st.posts.filter((x) => x.p === "/rest/v1/reports").map((x) => x.b);
+    ok(sent.length === 1 && sent[0].date === ago(3) && sent[0].honne === "あとから書いた", "選んだ日付で保存する " + JSON.stringify(sent[0]?.date));
+    ok(!!(await p.$('[data-testid="past-recorded"]')) && (await p.evaluate(() => window.scrollY)) === 0, "記録すると「記録済み」に変わる");
+    if (process.env.SHOT_DIR) await p.screenshot({ path: process.env.SHOT_DIR + "/past-diary-done.png" });
+    await pick(2);
+    ok((await p.$eval('textarea[aria-label="練習日誌"]', (n) => n.value)) !== "あとから書いた", "ほかの日に、書いた内容が残らない");
+    await pick(0);
+    ok((await val("vas")) === "2", "今日に戻ると、いちばん新しい日の値から（あとから書いた分は最新にならない）");
+    await clickText(p, "もっと前の日"); await sleep(200);
+    await p.$eval('input[aria-label="練習日誌を書く日"]', (n, v) => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(n, v); n.dispatchEvent(new Event("input", { bubbles: true })); }, ago(30)); await sleep(300);
+    ok(!(await p.$('input[data-testid="vas"]')) && !!(await p.$('[data-testid="daily-submit"]')), "7日より前も選べる。受傷日より前の日には患部の痛みを出さない");
+    ok(p.errs.length === 0, "例外なし " + p.errs.join("|"));
+    await p.close();
+
+    const st2 = makeState({ injuryDaysAgo: 20, phase: 3 });
+    st2.reports = [
+      { id: 2, player_id: "p-1", date: ago(0), vas: 2, mental: 4, fatigue: 5, sleep_quality: 8, honne: "今日の分", created_at: at(0) },
+      { id: 3, player_id: "p-1", date: ago(3), vas: 7, mental: 4, fatigue: 5, sleep_quality: 8, honne: "あとから", created_at: at(0) },
+    ];
+    const c = await newPage(st2);
+    await coachLogin(c); await sleep(500);
+    await clickText(c, "山田 太郎", "ul li button"); await sleep(600);
+    const late = await c.$$eval('[data-testid="late-report"]', (ns) => ns.map((n) => n.closest("li").innerText));
+    ok(late.length === 1 && late[0].includes("あとから") && late[0].includes("に記録"), "指導者には、あとから書いた分に記録した日が出る " + late.length);
+    ok(c.errs.length === 0, "例外なし " + c.errs.join("|"));
+    await c.close();
+  });
   await step("怪我をしていない選手の毎日の記録（v15.40）", async () => {
     const ldt = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
     const ld = (off) => ldt(new Date(Date.now() + off * 86400000));

@@ -357,7 +357,7 @@ function errText(err) {
 
 // 画面右上に表示するビルド識別子。
 // デプロイが反映されているかを一目で確認するためのもの。
-const APP_BUILD = "v15.71";
+const APP_BUILD = "v15.73";
 // 種目の動画の「共通の動画」を書き換えられる組織（v51。ほかの組織の指導者が登録した動画は、その組織にだけ出る）。
 // 新しい組織のひな形でもあるので、管理者画面から削除できない（v61）
 const VIDEO_MASTER_ORG = "keiotf";
@@ -776,9 +776,10 @@ function normalizePlayer(row) {
     supportAssigneeRole: row.support_assignee_role || null,
     // v54：保護者とのやり取りの未対応／解決済み（null＝まだやり取りがない）
     guardianSupportStatus: row.guardian_support_status || null,
+    // 日付の順（あとから書いた過去の分も、その日の位置に入れる。v15.73）。同じ日のなかは送った順
     reports: (row.reports || [])
       .slice()
-      .sort((a, b) => new Date(a.created_at) - new Date(b.created_at))
+      .sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")) || new Date(a.created_at) - new Date(b.created_at))
       .map((r) => ({
         id: r.id,
         date: r.date,
@@ -1084,6 +1085,13 @@ function reportStreak(reports) {
     d.setDate(d.getDate() - 1);
   }
   return n;
+}
+// 送った1件を、日付の順になる位置に足す（同じ日のなかでは後ろ）
+function insertReport(reports, report) {
+  const list = reports || [];
+  let i = list.length;
+  while (i > 0 && String(list[i - 1].date || "") > String(report.date || "")) i--;
+  return [...list.slice(0, i), report, ...list.slice(i)];
 }
 function latestReport(player) {
   if (!player.reports.length) return null;
@@ -6686,7 +6694,7 @@ function ConditionLatestCard({ player, setCoachPlayers, protocol, orgId }) {
           protocol={protocol}
           mode="staff"
           onSaved={(rep) =>
-            setCoachPlayers((prev) => prev.map((p) => (p.id === player.id ? { ...p, reports: [...p.reports, rep] } : p)))
+            setCoachPlayers((prev) => prev.map((p) => (p.id === player.id ? { ...p, reports: insertReport(p.reports, rep) } : p)))
           }
         />
       ) : (
@@ -9205,7 +9213,7 @@ function UsageGuideTab({ protocol, onReachEnd }) {
         }
       >
         <p>痛み・疲労・睡眠・気分を、スライダーと顔のボタンで選んで送信します。1分ほどで終わります。</p>
-        <p>書きかけでアプリを閉じても、その日のうちなら続きから書けます。</p>
+        <p>書きかけでアプリを閉じても、続きから書けます。書けなかった日の分も、日付を選んであとから記録できます。</p>
       </GuideCard>
 
       <GuideCard
@@ -9826,22 +9834,130 @@ function BodyMap({ sites, onChange }) {
   );
 }
 
-function DailyRecordForm({ orgId, player, protocol, mode = "self", onSaved, onSos }) {
+// 選手の練習日誌：日付を選んで、書けなかった日の分もあとから書ける（v15.73。作者の依頼 2026-12-27）
+//   直近7日は日付を押すだけ。それより前は日付の入力欄から。記録済みの過去の日は二重に書かない。
+const pastDraftKeyOf = (playerId) => `resprint.draft.reportPast.${playerId}`;
+function DiaryWithDate({ player, ...rest }) {
+  const today = todayStr();
+  const todayKey = `resprint.draft.report.${player.id}`;
+  const pastKey = pastDraftKeyOf(player.id);
+  // 書きかけのまま日が変わったものは、その日の分として残しておく（今日の書きかけで上書きされないように）
+  useState(() => {
+    const d = readDraft(todayKey);
+    if (d?.date && d.date < today) {
+      writeDraft(pastKey, d);
+      writeDraft(todayKey, null);
+    }
+  });
+  const [picked, setPicked] = useState(null); // null＝今日
+  const [older, setOlder] = useState(false);
+  const [olderText, setOlderText] = useState("");
+  const past = picked && picked < today ? picked : null;
+  const selected = past || today;
+  const recorded = new Set((player.reports || []).map((r) => r.date));
+  const draftDate = readDraft(pastKey)?.date;
+  const now = new Date();
+  const days = Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6 + i);
+    return { key: localDateStr(d), day: d.getDate(), week: WEEKDAYS[d.getDay()] };
+  });
+  const yesterday = days[5].key;
+  const picker = (
+    <div className="mb-4" data-testid="diary-dates">
+      <div className="flex" role="group" aria-label="練習日誌の日付">
+        {days.map((d) => {
+          const on = d.key === selected;
+          const done = recorded.has(d.key);
+          return (
+            <button
+              key={d.key}
+              type="button"
+              onClick={() => {
+                setPicked(d.key === today ? null : d.key);
+                setOlder(false);
+              }}
+              aria-current={on ? "date" : undefined}
+              aria-label={`${formatReportDate(d.key)}${done ? " 記録済み" : ""}`}
+              className={`flex-1 min-w-0 pt-1 text-center border-b-[3px] ${on ? "border-orange-500 text-orange-500" : "border-slate-200 text-slate-900"}`}
+              data-date={d.key}
+            >
+              <span className={`block text-xs ${on ? "font-bold" : "text-slate-400"}`}>{d.key === today ? "今日" : d.week}</span>
+              <span className="font-num block text-[30px] leading-none mt-1">{d.day}</span>
+              <span className="flex h-5 items-center justify-center text-[11px]">
+                {done ? (
+                  <span className="h-2 w-2 rounded-full bg-green-600" />
+                ) : d.key === draftDate ? (
+                  <span className="text-slate-500">途中</span>
+                ) : null}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      {older ? (
+        <input
+          type="date"
+          value={olderText}
+          max={yesterday}
+          onChange={(e) => {
+            const v = e.target.value;
+            setOlderText(v);
+            if (/^20\d\d-\d\d-\d\d$/.test(v) && v < today) setPicked(v);
+          }}
+          aria-label="練習日誌を書く日"
+          className="mt-3 w-full border border-slate-300 rounded-lg px-3 py-2 text-base"
+        />
+      ) : (
+        <button
+          type="button"
+          onClick={() => {
+            setOlder(true);
+            setOlderText(past || "");
+          }}
+          className="mt-1 min-h-[40px] text-[13px] text-slate-600 underline underline-offset-4"
+        >
+          もっと前の日
+        </button>
+      )}
+    </div>
+  );
+  if (past && recorded.has(past)) {
+    return (
+      <div className="card" data-testid="daily-record-form">
+        {picker}
+        <div className="flex items-center gap-4" data-testid="past-recorded">
+          <SentStamp date={new Date(`${past}T00:00:00`)} label="記録済み" />
+          <p className="text-lg font-bold text-green-700">{formatReportDate(past)}</p>
+        </div>
+      </div>
+    );
+  }
+  const onSaved = (r) => {
+    rest.onSaved?.(r);
+    if (past) window.scrollTo(0, 0); // 長い入力欄が「記録済み」に縮むので、上に戻して見えるようにする
+  };
+  return <DailyRecordForm key={past || "today"} player={player} pastDate={past} picker={picker} {...rest} onSaved={onSaved} />;
+}
+
+// pastDate：過去の日の分を書くときの日付（null＝今日）
+function DailyRecordForm({ orgId, player, protocol, mode = "self", onSaved, onSos, pastDate = null, picker = null }) {
   const settings = useConditionSettings();
   const items = settings.items;
-  const injured = isInjured(player);
+  // 受傷日より前の日の分には、怪我用の項目を出さない
+  const injured = isInjured(player) && !(pastDate && player.injuryDate && pastDate < String(player.injuryDate).slice(0, 10));
+  const earlier = pastDate ? player.reports.filter((r) => r.date && r.date < pastDate) : player.reports;
   const staffRole = useStaffRole();
   const isSelf = mode === "self";
   // 書きかけ（本人の入力だけ。その日のうちなら読み込み直しても残す）。形は v15.39 までと同じ名前を使う
-  const draftKey = isSelf ? `resprint.draft.report.${player.id}` : null;
+  const draftKey = !isSelf ? null : pastDate ? pastDraftKeyOf(player.id) : `resprint.draft.report.${player.id}`;
   const [draft0] = useState(() => {
     if (!draftKey) return {};
     const d = readDraft(draftKey);
-    return d && d.date === todayStr() ? d : {};
+    return d && d.date === (pastDate || todayStr()) ? d : {};
   });
   // 書きかけがなければ、前回送った日報の値から始める（v15.38〜）
   const [prev0] = useState(() => {
-    const r = latestReport(player);
+    const r = earlier[earlier.length - 1];
     if (!r || draft0.date) return null;
     const num = (v) => (v === null || v === undefined || v === "" || Number.isNaN(Number(v)) ? undefined : Number(v));
     return {
@@ -9888,7 +10004,7 @@ function DailyRecordForm({ orgId, player, protocol, mode = "self", onSaved, onSo
       return;
     }
     writeDraft(draftKey, {
-      date: todayStr(),
+      date: pastDate || todayStr(),
       condition, vas, fatigue, sleepQuality, sleepHours, mental, practiceMinutes, sessionRpe,
       painSites, painOpen, honne, stamp, selfCompensation, selfSevereSymptom, fearLevel, slippingContact, rpe,
     });
@@ -9902,13 +10018,13 @@ function DailyRecordForm({ orgId, player, protocol, mode = "self", onSaved, onSo
       return;
     }
     setSending(true);
-    const prevVas = player.reports.length ? player.reports[player.reports.length - 1].vas : null;
+    const prevVas = earlier.length ? earlier[earlier.length - 1].vas : null;
     const sitesToSave = items.pain && painOpen ? painSites : {};
     const vasValue = injured ? vas : items.pain ? painMaxOf(sitesToSave) : 0;
     const practicing = items.practice_minutes && practiceMinutes > 0;
     const row = {
       player_id: player.id,
-      date: todayStr(),
+      date: pastDate || todayStr(),
       vas: vasValue,
       mental: items.mental ? mental : 3,
       honne: items.honne ? honne.trim() : "",
@@ -9947,6 +10063,7 @@ function DailyRecordForm({ orgId, player, protocol, mode = "self", onSaved, onSo
         setSubmitted({ done: true });
       }
       if (draftKey) writeDraft(draftKey, null);
+      if (pastDate) return; // 画面は「記録済み」に切り替わる
       setHonne("");
       setStamp(null);
       setSelfCompensation(false);
@@ -9962,8 +10079,9 @@ function DailyRecordForm({ orgId, player, protocol, mode = "self", onSaved, onSo
   const sectionCls = "py-4 border-t border-slate-200";
   return (
     <div className="card" data-testid="daily-record-form">
+      {picker}
       <div className="flex items-center justify-between gap-2 mb-1">
-        <p className="heading">{isSelf ? "今日のコンディション" : <>{player.name} の今日の記録<span className="text-sm">（代わりに入力）</span></>}</p>
+        <p className="heading">{pastDate ? <>{formatReportDate(pastDate)}<span className="text-sm">の練習日誌</span></> : isSelf ? "今日のコンディション" : <>{player.name} の今日の記録<span className="text-sm">（代わりに入力）</span></>}</p>
         {isSelf && onSos && (
           <button
             type="button"
@@ -10152,7 +10270,7 @@ function DailyRecordForm({ orgId, player, protocol, mode = "self", onSaved, onSo
       {isSelf && injured && (
         <div className="py-2 border-t border-slate-100 flex items-center justify-between">
           <p className="text-xs text-slate-500">写真・動画</p>
-          <MediaUploadButton playerId={player.id} orgId={orgId} context="report" contextId={todayStr()} onUploaded={(m) => setReportMedia(m)} />
+          <MediaUploadButton playerId={player.id} orgId={orgId} context="report" contextId={pastDate || todayStr()} onUploaded={(m) => setReportMedia(m)} />
         </div>
       )}
       {reportMedia && (
@@ -10171,7 +10289,7 @@ function DailyRecordForm({ orgId, player, protocol, mode = "self", onSaved, onSo
         data-testid="daily-submit"
       >
         {sending && <Loader2 size={16} className="animate-spin" />}
-        {sending ? "送信中..." : isSelf ? "送信する" : "代わりに記録する"}
+        {sending ? "送信中..." : pastDate ? "記録する" : isSelf ? "送信する" : "代わりに記録する"}
       </button>
       </div>
       {submitted && (
@@ -10610,11 +10728,11 @@ function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, 
 
       {tab === "report" && (
         <>
-          <DailyRecordForm
+          <DiaryWithDate
             orgId={orgId}
             player={player}
             protocol={protocol}
-            onSaved={(r) => setMyPlayer((prev) => ({ ...prev, reports: [...prev.reports, r] }))}
+            onSaved={(r) => setMyPlayer((prev) => ({ ...prev, reports: insertReport(prev.reports, r) }))}
             onSos={handleSos}
           />
           {error && <p className="text-xs text-red-500">{error}</p>}
@@ -12215,6 +12333,10 @@ function isRecentReport(r, nowMs) {
   // 送信時刻がないときは日付で（今日と昨日）
   return Boolean(r.date) && r.date >= localDateStr(new Date(nowMs - 86400000));
 }
+// その日より後に、あとから書かれた分か（v15.73）
+function isLateReport(r) {
+  return Boolean(r.date && r.createdAt) && localDateStr(new Date(r.createdAt)) > r.date;
+}
 function formatReportDate(date) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date || "");
   if (!m) return date || "";
@@ -12505,7 +12627,12 @@ function ReportThread({ player, viewer, focusReportId = null, focusAt = null }) 
         {shown.map((r) => (
           <li key={r.id} id={`report-${r.id}`} className={`py-3 scroll-mt-24 ${isFocus(r) ? "ring-2 ring-blue-400 ring-offset-4 rounded-sm" : ""}`}>
             <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-bold text-slate-500">{r.date}</p>
+              <p className="text-xs font-bold text-slate-500">
+                {r.date}
+                {staff && isLateReport(r) && (
+                  <span className="ml-2 font-normal" data-testid="late-report">{formatReportDate(localDateStr(new Date(r.createdAt)))}に記録</span>
+                )}
+              </p>
               {staff && painJumpOf(player, r) && <PainJumpBadge jump={painJumpOf(player, r)} />}
             </div>
             {!staff && <ReportSummaryLine r={r} />}

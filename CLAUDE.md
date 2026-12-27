@@ -474,7 +474,7 @@ grep -c "ConsultationRequestCard" src/App.jsx   # 2（定義＋使用）なら�
 公開の確認は、本番の JS に番号が入っているかで行う（`curl` で `/assets/index-*.js` を取り、`v15.14` を探す）。
 
 ```js
-const APP_BUILD = "v15.71";
+const APP_BUILD = "v15.73";
 ```
 
 本番に出ているのは `v15.71`（2026-12-27 公開）。
@@ -628,7 +628,7 @@ const APP_BUILD = "v15.71";
 2. **本番DBを変える前に控えを取る**：`select * from resprint_backup.take_snapshot('v23 の前');`（書き込み用の接続から）。
    戻し方は `supabase_migration_v22_snapshot.sql` の冒頭。写真・動画のファイルは対象外。
 3. **端末に保存しているものの名前と形を変えない**：`resprint.auth` / `resprint.org` / `resprint.player`（ログイン）、
-   `resprint.draft.report.<選手ID>` / `resprint.draft.chat.<選手ID>`（書きかけ）、`resprint.chatSeen.<選手ID>` / `resprint.reportSeen.<選手ID>`（既読）、`resprint.staffRole`（指導者の立場。v15.30）、`resprint.loginKind`（v15.64）。
+   `resprint.draft.report.<選手ID>` / `resprint.draft.reportPast.<選手ID>`（過去の日の分。v15.73） / `resprint.draft.chat.<選手ID>`（書きかけ）、`resprint.chatSeen.<選手ID>` / `resprint.reportSeen.<選手ID>`（既読）、`resprint.staffRole`（指導者の立場。v15.30）、`resprint.loginKind`（v15.64）。
    変えると選手がログアウトされたり、書きかけが消えたりする。変えるなら古い形も読めるようにする。
 4. **ログインの保存を消すのは、本当に無効なときだけ。** 通信エラーでは消さない（「もう一度試す」を出す）。
 5. **勝手に読み込み直さない。** 更新は `UpdateNotice` のボタン（または長く使っていなかったとき）に任せる。
@@ -768,6 +768,12 @@ v16 後も残る穴（優先順。2026-09-27 のレビューで確認したも�
 ---
 
 ## 変更履歴
+
+### 2026-12-27（v15.73：Claude Code。DB の変更なし）
+- 書けなかった日の練習日誌を、日付を選んであとから書ける（作者の依頼）。選手の記入フォームの上に直近7日の日付（`DiaryWithDate`）、それより前は「もっと前の日」から日付を選ぶ。
+  記録済みの過去の日は「記録済み」と出し、二重に書かない（今日は今までどおり何回でも）。受傷日より前の日には怪我用の項目を出さない。過去の分を記録したあとは基準の一覧を出さない（その日の練習はもう終わっているため）。
+  日報は**日付の順**に並べる（`normalizePlayer`・`insertReport`。以前は送信した順）。最新の日報・グラフ・痛みの上がり幅も日付で決まる。指導者には、あとから書いた分に「12月27日（日）に記録」と出す。
+  日をまたいだ書きかけは `resprint.draft.reportPast.<選手ID>` に移して残す（1日分）。育成チームの練習ノートは変えていない。
 
 ### 2026-12-27（v15.71：Claude Code。DB の変更なし）
 - 指導者の怪我人一覧の上にあった、選手がトラックに並ぶ絵（`TeamLap`、v15.69）を削除（作者の指示）。人数と今日の日報の数は1行で残し、すぐ名前の一覧が始まる。
