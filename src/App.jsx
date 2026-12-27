@@ -358,7 +358,7 @@ function errText(err) {
 
 // 画面右上に表示するビルド識別子。
 // デプロイが反映されているかを一目で確認するためのもの。
-const APP_BUILD = "v15.79";
+const APP_BUILD = "v15.80";
 // 種目の動画の「共通の動画」を書き換えられる組織（v51。ほかの組織の指導者が登録した動画は、その組織にだけ出る）。
 // 新しい組織のひな形でもあるので、管理者画面から削除できない（v61）
 const VIDEO_MASTER_ORG = "keiotf";
@@ -9215,7 +9215,7 @@ function UsageGuideTab({ protocol, onReachEnd }) {
         <GuideShot
           name="chat"
           alt="指導者とのチャットの画面"
-          notes={["練習日誌の上の「連絡」を押すと、チャットに切り替わります。"]}
+          notes={["練習日誌の上の「連絡」を押すと、チャットに切り替わります。", "写真や動画も送れます。"]}
         />
       </GuideSection>
 

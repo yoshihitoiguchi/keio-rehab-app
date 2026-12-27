@@ -2400,7 +2400,7 @@ try {
         const all = (q) => (q.startsWith("text:") ? [...document.querySelectorAll("body *")].filter((n) => n.innerText?.includes(q.slice(5)) && ![...n.children].some((c) => c.innerText?.includes(q.slice(5)))) : [...document.querySelectorAll(q)]);
         const box = (q) => { const n = all(q)[0]; if (!n) throw new Error("写真の範囲が見つからない: " + q); return n.getBoundingClientRect(); };
         const x = box(a), y = box(b), sy = window.scrollY;
-        return { y: x.top + sy, end: y.bottom + sy, marks: ms.map(([q, side]) => { const m = all(q).map((n) => n.getBoundingClientRect()).find((c) => c.top >= x.top - 20 && c.top <= y.bottom); return { x: side === "beside" ? m.right + 14 : side === "right" ? m.right : m.left, y: m.top + sy + (side === "right" ? 0 : Math.min(m.height / 2, 24)) }; }) };
+        return { y: x.top + sy, end: y.bottom + sy, marks: ms.map(([q, side]) => { const m = all(q).map((n) => n.getBoundingClientRect()).find((c) => c.top >= x.top - 20 && c.top <= y.bottom); return { x: side === "beside" ? m.right + 22 : side === "right" ? m.right : m.left, y: m.top + sy + (side === "right" ? 0 : Math.min(m.height / 2, 24)) }; }) };
       }, from, to, marks);
       const y = Math.max(0, r.y - top), height = r.end - y + bottom;
       await p.screenshot({ path: `${process.env.GUIDE_DIR}/${name}.webp`, type: "webp", quality: 82, clip: { x: 0, y, width: 390, height }, captureBeyondViewport: true });
@@ -2422,9 +2422,9 @@ try {
       document.activeElement?.blur();
     });
     await sleep(300);
-    await crop(p, "diary", '[data-testid="diary-switch"]', '[aria-label="気分 1"]', { bottom: 24, marks: [['[data-testid="sos-button"]', "right"], ["#diary-text", "right"], ['[data-testid="diary-media"] > div > *', "right"], ['[data-testid="fatigue"]', "right"]] });
+    await crop(p, "diary", '[data-testid="diary-switch"]', '[aria-label="気分 1"]', { bottom: 24, marks: [['[data-testid="sos-button"]', "right"], ["#diary-text", "right"], ["text:写真・動画を付ける", "beside"], ['[data-testid="fatigue"]', "right"]] });
     await clickText(p, "連絡", '[data-testid="diary-switch"] button'); await sleep(600);
-    await crop(p, "chat", '[data-testid="diary-switch"]', "text:確認しました！", { bottom: 30, marks: [['[data-testid="diary-switch"] button:nth-child(2)', "beside"]] });
+    await crop(p, "chat", '[data-testid="diary-switch"]', "text:写真・動画を添付", { bottom: 24, marks: [['[data-testid="diary-switch"] button:nth-child(2)', "beside"], ["text:写真・動画を添付", "beside"]] });
     const q = await open(4);
     await tab(q, "補助トレ");
     await crop(q, "support", "text:Bilateral RDL", "text:次のステップ：", { top: 24, bottom: 28, marks: [["text:動きを見る", "beside"], ["text:やった", "right"], ["text:ステップ 1/", "right"]] });
