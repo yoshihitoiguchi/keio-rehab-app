@@ -233,6 +233,7 @@ function respond(st, url, method, body) {
     return rows;
   }
   if (p === "/rest/v1/slots") {
+    if (st.noOpenSlots) return [];
     if (method === "PATCH") { const id = /id=eq\.([^&]+)/.exec(u.search)?.[1]; const s = st.slots.find((x) => x.id === id); if (s) Object.assign(s, json); return s ? [s] : []; }
     if (method === "POST") { const added = (Array.isArray(json) ? json : [json]).map((r, i) => ({ id: `slot-${st.slots.length + 1 + i}`, booked_by: null, zoom_url: null, ...r })); st.slots.push(...added); return added; }
     return st.slots;
@@ -363,7 +364,7 @@ try {
     await clickText(p, "ホーム", "nav button"); await sleep(600);
     let t = await text(p);
     ok(t.includes("PHASE 6 に進む条件：GATE（0/2）") && t.includes("補助トレーニングを全部やり終えていなくても進めます"), "GATE の見出しと、進む条件は GATE だけという文が出る");
-    ok(t.indexOf("に進む条件：GATE") < t.indexOf("種目と負荷のステップを見る"), "GATE が続ける種目の案内より上に出る");
+    ok(t.indexOf("に進む条件：GATE") < t.indexOf("Strength / Eccentric は続ける"), "GATE が続ける種目の案内より上に出る");
     await shot("gate-home");
     await clickText(p, "PHASE を進める", "button"); await sleep(1000);
     const top = await p.evaluate(() => document.getElementById("gate-panel").getBoundingClientRect().top);
@@ -430,7 +431,7 @@ try {
     await playerLogin(p);
     let t = await text(p);
     ok(t.includes("面談をしましょう") && t.includes("受傷から20日"), "受傷から2週間を過ぎて面談がまだの選手に「面談をしましょう」が出る");
-    ok(t.includes("面談の枠を選ぶ"), "公開中の枠があれば「面談の枠を選ぶ」が出る");
+    ok(t.includes("面談の枠を選ぶ") && !t.includes("面談を申し込む"), "公開中の枠があれば「面談の枠を選ぶ」だけが出る");
     ok(!t.includes("翌日の日報を待っています"), "「翌日」の自動項目は出ない");
     await clickText(p, "この枠で予約"); await sleep(1200);
     t = await text(p);
@@ -461,6 +462,26 @@ try {
     ok(order.every((x) => x > 0) && order[0] < order[1] && order[2] < order[3] && order[3] < order[4], "メニューの一番上に Strength / Eccentric が固定で開いて出る " + order.join(","));
     ok(t.includes("次のステップ：高い努力度で実施"), "負荷の次のステップが見える");
     ok(await noOverflow(p) && p.errs.length === 0, "横にはみ出さない・例外なし " + p.errs.join("|"));
+  });
+
+  await step("ボタンの整理（v15.70）", async () => {
+    const p = await newPage(makeState({ injuryDaysAgo: 3 }));
+    await playerLogin(p);
+    const head = () => p.$$eval("header button", (b) => b.length);
+    ok((await head()) === 0, "ログインしたあとは、画面の上に切り替えのボタンを出さない");
+    await clickText(p, "その他", "nav button"); await sleep(600);
+    const saves = () => p.$$eval("button", (b) => b.filter((n) => n.innerText.trim() === "保存").length);
+    ok((await saves()) === 0, "受傷日を変えるまで「保存」は出ない");
+    await p.$eval('main input[type="date"]', (i) => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(i, "2026-01-02"); i.dispatchEvent(new Event("input", { bubbles: true })); }); await sleep(200);
+    ok((await saves()) === 1, "変えると「保存」が出る");
+    ok(!(await text(p)).includes("選択した処置を記録する"), "処置を選ぶまで、記録のボタンは出ない");
+    await clickText(p, "別のチームに切り替える"); await sleep(300);
+    ok(!!(await p.$('[role="dialog"]')), "チームからのログアウトは、確かめてから行う");
+    await clickText(p, "やめる", '[role="dialog"] button'); await sleep(300);
+    await clickText(p, "指導者の画面へ"); await sleep(500);
+    ok(!!(await p.$('[data-testid="staff-login-name"]')) && (await head()) === 3, "「その他」から指導者のログインへ移れる");
+    await clickText(p, "選手", "header button"); await sleep(500);
+    ok((await text(p)).includes("山田 太郎") && p.errs.length === 0, "選手の画面に戻れる・例外なし " + p.errs.join("|"));
   });
 
   await step("PHASE が進んだときの画面と、指導者のトラック（v15.69）", async () => {
@@ -694,10 +715,10 @@ try {
     await coachLogin(c);
     await clickText(c, "プロトコル", "nav button"); await sleep(800);
     let t = await text(c);
-    ok(!t.includes("条件A-1") && t.includes("PHASE と条件") && !t.includes("怪我の名称"), "プロトコル：PHASE の一覧と追加フォームは、最初は畳んである");
+    ok(!t.includes("条件A-1") && t.includes("PHASE と設定") && !t.includes("怪我の名称"), "プロトコル：PHASE の一覧と追加フォームは、最初は畳んである");
     const h = await c.evaluate(() => document.documentElement.scrollHeight);
     ok(h < 1700, "プロトコルの画面が短くなった（" + h + "px。プロトコル3つ。以前は2つで約3,000px）");
-    await clickText(c, "PHASE と条件"); await sleep(300);
+    await clickText(c, "PHASE と設定"); await sleep(300);
     ok((await text(c)).includes("条件A-1"), "押すと PHASE と条件が開く");
     await clickText(c, "プロトコルを追加"); await sleep(300);
     ok((await text(c)).includes("怪我の名称"), "「プロトコルを追加」で追加フォームが開く");
@@ -763,6 +784,9 @@ try {
     st2.logs = [{ exercise_id: 5, done_on: (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; })() }];
     const c = await newPage(st2);
     await coachLogin(c);
+    ok(!(await text(c)).includes("暗証番号を再設定") && !(await text(c)).includes("この選手を削除"), "選手の見出しに、暗証番号と削除のボタンは出さない（v15.70）");
+    await clickText(c, "記録", "button"); await sleep(500);
+    ok((await text(c)).includes("この選手を削除"), "削除は「記録」の一番下にある");
     await clickText(c, "暗証番号を再設定"); await sleep(400);
     await c.type('[role="dialog"] input', "12a4");
     await clickText(c, "再設定する", '[role="dialog"] button'); await sleep(500);
@@ -854,6 +878,7 @@ try {
     ok(st2.meetingNotes?.[0]?.body === "痛みは落ち着いている。来週から Jog。" && st2.meetingNotes[0].player_id === "p-1" && /^\d{4}-\d{2}-\d{2}$/.test(st2.meetingNotes[0].held_on), "指導者が面談メモを貼り付けて保存できる");
     ok(st2.posts.some((x) => x.p === "/rest/v1/messages" && !Array.isArray(x.b) && x.b.sender === "staff" && x.b.content.startsWith("【面談の記録】")) && (await text(c)).includes("選手本人も読めます"), "保存すると、選手にチャット（と通知）で知らされる");
     await clickText(c, "プロトコル", "nav button"); await sleep(800);
+    await clickText(c, "PHASE と設定"); await sleep(300);
     await clickText(c, "よくある質問 1件"); await sleep(300);
     t = await text(c);
     ok(t.includes("よくある質問（選手の「補助トレ」に出ます）") && t.includes("Mini Hurdle の「狭め」はどのくらい？"), "プロトコルの画面で、よくある質問を開いて見られる");
@@ -874,7 +899,7 @@ try {
     await coachLogin(c);
     let t = await text(c);
     ok(t.includes("練習日誌とコメント") && t.includes("正直、走るのが少し怖いです"), "指導者の日報に、練習日誌とコメントの欄が出る");
-    await clickText(c, "コメントする"); await sleep(300);
+    await clickText(c, "コメント", "li button"); await sleep(300);
     await c.type('textarea[placeholder="コメント"]', "怖さがあるのは自然です。");
     ok(!(await c.$('input[aria-label="書く人の名前"]')), "名前の入力欄はない（チャットと同じく立場を選ぶ）");
     await c.select('select[aria-label="あなたの立場"]', "doctor");
@@ -1089,7 +1114,7 @@ try {
     const c2 = await newPage(st2);
     await coachLogin(c2);
     t = await text(c2);
-    ok(!t.includes("がんばろう") && t.includes("コメントする") && c2.errs.length === 0, "DB の更新（v39）前は、リアクションを出さない");
+    ok(!t.includes("がんばろう") && (await c2.$$eval("li button", (bs) => bs.some((b) => b.innerText.trim() === "コメント"))) && c2.errs.length === 0, "DB の更新（v39）前は、リアクションを出さない");
     await c2.close();
   });
 
@@ -1281,9 +1306,9 @@ try {
     ok(!st2.posts.some((x) => x.p === "/rest/v1/messages"), "押しただけでは送信しない");
     if (process.env.SHOT_DIR) await c.screenshot({ path: process.env.SHOT_DIR + "/quick-replies.png" });
     await clickText(c, "日報", "button"); await sleep(500);
-    const hasThread = await c.$$eval("button", (bs) => bs.some((b) => b.innerText.trim() === "コメントする"));
+    const hasThread = await c.$$eval("button", (bs) => bs.some((b) => b.innerText.trim() === "コメント"));
     if (hasThread) {
-      await clickText(c, "コメントする", "button"); await sleep(300);
+      await clickText(c, "コメント", "li button"); await sleep(300);
       ok(await c.$$eval('[data-testid="quick-replies"] button', (bs) => bs.some((b) => b.innerText.includes("確認しました。無理せず続けましょう。"))), "日報のコメントでも同じ返事が使える");
     }
     ok(await noOverflow(c) && c.errs.length === 0, "横にはみ出さない・例外なし " + c.errs.join("|"));
@@ -1406,7 +1431,9 @@ try {
   });
 
   await step("面談の案内から申し込みへ", async () => {
-    const p = await newPage(makeState({ injuryDaysAgo: 20 }));
+    const st0 = makeState({ injuryDaysAgo: 20 });
+    st0.noOpenSlots = true;
+    const p = await newPage(st0);
     p.on("dialog", (d) => d.dismiss());
     await playerLogin(p);
     for (const e of await p.$$("button")) if ((await e.evaluate((n) => n.innerText.trim())) === "面談を申し込む") { await e.click(); break; }
