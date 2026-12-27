@@ -1680,9 +1680,8 @@ try {
     await sleep(800);
     let t = await text(p);
     ok(st.remainArgs?.p_player_id === "p-1", "自分の選手IDで読み込む");
-    ok(t.includes("全体復帰（PHASE 10）まであと約 20 日") && t.includes("2人は、PHASE 3 から PHASE 10 まで平均 24日（20〜28日）"),
-       "平均日数から、いまの PHASE にいる日数を引いた日数と、根拠（人数・平均・範囲）が出る");
-    ok(!t.includes("週間") || t.includes("約3週間"), "プロトコルの週数を割った数字は出さない");
+    ok(t.includes("全体復帰（PHASE 10）まであと約 20 日"), "平均日数から、いまの PHASE にいる日数を引いた日数が出る");
+    ok(!t.includes("週間）") && !t.includes("PHASE 3 から PHASE 10 まで平均"), "週数の言い換えと、根拠の細かい文は出さない（v15.85）");
     for (const [label, rem] of [["記録なし", []], ["DB 更新前", undefined]]) {
       const s2 = makeState({ phase: 3 }); s2.remaining = rem;
       const p2 = await newPage(s2);
