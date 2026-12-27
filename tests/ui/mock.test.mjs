@@ -368,7 +368,7 @@ try {
     const tabs = await p.$$eval("nav button", (a) => a.map((n) => n.innerText.replace(/\d+/g, "").trim()));
     ok(tabs.join("/") === "ホーム/補助トレ/練習日誌/面談/使い方/その他", "選手の下タブが6つ（チャットは「練習日誌」の中）");
     let t = await text(p);
-    ok(t.includes("練習日誌を記録する") && t.includes("Strength / Eccentric は続ける"), "使い方に、続ける種目の説明がある");
+    ok(t.includes("練習日誌を記録する") && !t.includes("Strength / Eccentric") && !t.includes("書きかけでアプリを閉じても") && !t.includes("通知を受け取る"), "使い方に、続ける種目・書きかけ・通知の説明は出ない（v15.84）");
     for (const [label, want] of [["ホーム", false], ["補助トレ", false], ["練習日誌", false], ["面談", false], ["その他", true]]) {
       await clickText(p, label, "nav button"); await sleep(400);
       ok((await text(p)).includes("このアプリは診断を行いません") === want && (await noOverflow(p)), `「${label}」：免責文は${want ? "出る" : "出ない"}・横にはみ出さない`);
@@ -408,7 +408,7 @@ try {
     await clickText(p, "使い方", "nav button"); await sleep(500);
     t = await text(p);
     ok(t.includes("PHASE は、復帰までの段階") && t.includes("PHASE 1 から PHASE 10") && t.includes("GATE は、次の PHASE に進む条件") && t.includes("何をやればいいかわからない日に取り組むトレーニングです") && !t.includes("補助トレーニングも休みます"), "使い方に、PHASE・GATE・補助トレーニングの説明が1つずつ出る");
-    ok(["困ったときは SOS", "書きかけでアプリを閉じても", "これまでの PHASE でやってきた種目", "実際の重さ・タイムに換算"].every((x) => t.includes(x)), "使い方に、SOS・書きかけ・種目の並び・重さの換算の説明がある");
+    ok(["困ったときは SOS", "全体復帰までの日数の目安", "これまでの PHASE でやってきた種目", "実際の重さ・タイムに換算"].every((x) => t.includes(x)), "使い方に、SOS・復帰の目安・種目の並び・重さの換算の説明がある");
     const shots = await p.$$eval('[data-testid="guide-shot"]', (a) => a.map((n) => n.complete && n.naturalWidth > 0));
     ok(shots.length === (await p.$$('[data-testid="guide-title"]')).length && shots.every(Boolean), "使い方のどの項目にも、実際の画面の写真が出る " + shots.length);
     await readGuide(p, { start: false });
@@ -566,7 +566,6 @@ try {
     await playerLogin(p);
     let t = await text(p);
     ok(t.includes("練習日誌を記録する") && !t.includes("Strength / Eccentric") && !t.includes("続ける"), "使い方タブ：設定のないプロトコルの選手には、続ける種目の説明が出ない");
-    ok(!(await p.$('[data-testid="guide-rule"]')), "使い方タブ：設定のないプロトコルでは、続ける種目の見出しも出ない");
     await finishGuide(p);
     await clickText(p, "ホーム", "nav button"); await sleep(500);
     t = await text(p);
@@ -2410,7 +2409,7 @@ try {
     const conditions = ["Double-leg Roman Chair Full ROM・+10%BW 8〜10回×3set", "Bilateral RDL 6〜10回×3setを高い努力度で実施可能（できたらウエイト解禁）"];
     const rows = [{ ...protocol, phases: phases.map((x, i) => (i === 2 ? { title: "両脚Strength", conditions } : { ...x, title: "" })) }];
     const extra = [{ id: 2, protocol_id: "hs", name: "Double-leg Hip Lift", intro_phase: 1, category: "strength", continues: true, sort_order: 20, prescription: "10回×2→3set" }];
-    const open = async (phase, opt) => {
+    const open = async (phase, opt, prepare) => {
       const st = makeState({ phase, injuryDaysAgo: 20 });
       st.protocolRows = rows; st.exerciseRows = [...exercises, ...extra].sort((a, b) => a.sort_order - b.sort_order);
       st.checks = conditions.map((_, i) => ({ id: i + 1, player_id: "p-1", phase_number: phase, item_index: i, checker_role: "self", result: true, created_at: iso(now) }));
@@ -2418,6 +2417,7 @@ try {
         { id: 5, player_id: "p-1", sender: "player", content: "フォームを見てください", is_read: true, created_at: iso(now) },
         { id: 6, player_id: "p-1", sender: "staff", staff_role: "trainer", content: "確認しました！", is_read: true, created_at: iso(now) },
       ];
+      prepare?.(st);
       const p = await newPage(st, opt);
       await p.setViewport({ width: 390, height: 720, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
       await playerLogin(p);
@@ -2438,9 +2438,18 @@ try {
       await p.screenshot({ path: `${process.env.GUIDE_DIR}/${name}.webp`, type: "webp", quality: 82 });
       ok(at >= 0 && at < 720, `写真 ${name}（画面の上から ${Math.round(at)}）`);
     };
+    // PHASE の写真：復帰までの目安が出ている画面。名前と「続ける種目」の行は写さない（作者の指示 2026-12-27）
+    const h = await open(3, undefined, (st) => {
+      st.protocolRows = rows.map((x) => ({ ...x, continue_rule: null }));
+      st.remaining = [{ phase_number: 3, sample_size: 5, avg_days: "48.0", min_days: 41, max_days: 56 }];
+      st.phaseHistory = [{ id: 1, player_id: "p-1", phase_number: 3, entered_at: iso(new Date(now.getTime() - 6 * 86400000)), left_at: null }];
+      st.reports = [4, 4, 3, 3, 2, 2].map((vas, i) => ({ id: i + 1, player_id: "p-1", date: dayStr(i - 6), vas, fatigue: 3, sleep: 7, mental: 3, created_at: iso(new Date(now.getTime() - (6 - i) * 86400000)) }));
+    });
+    await tab(h, "ホーム");
+    await h.evaluate(() => { const n = [...document.querySelectorAll("h2")].find((x) => x.innerText.includes("山田")); n.parentElement.style.cssText = "visibility:hidden;height:4px;padding:0;overflow:hidden"; });
+    await take(h, "phase", "body", 0);
     const p = await open(3);
     await tab(p, "ホーム");
-    await take(p, "phase", "body", 0);
     await p.evaluate(() => document.querySelector("#gate-panel label input[type=checkbox]")?.click());
     await sleep(300);
     await take(p, "gate", "#gate-panel h4", 80);
