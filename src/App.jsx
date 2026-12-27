@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { SentStamp,
-  TrackLap, TrackCorner, Wordmark, MoodFace,
+  TrackLap, TrackCorner, LogoMark, Wordmark, MoodFace,
   TrackIcon, BarbellIcon, NoteIcon, TalkIcon, WhistleIcon, MoreIcon, BibIcon, StepsIcon, DateIcon, PlateIcon,
 } from "./brand.jsx";
 import {
@@ -357,7 +357,7 @@ function errText(err) {
 
 // 画面右上に表示するビルド識別子。
 // デプロイが反映されているかを一目で確認するためのもの。
-const APP_BUILD = "v15.76";
+const APP_BUILD = "v15.77";
 // 種目の動画の「共通の動画」を書き換えられる組織（v51。ほかの組織の指導者が登録した動画は、その組織にだけ出る）。
 // 新しい組織のひな形でもあるので、管理者画面から削除できない（v61）
 const VIDEO_MASTER_ORG = "keiotf";
@@ -1778,7 +1778,8 @@ function RehabApp() {
       <header className="bg-orange-500 text-white sticky top-0 z-20 print:hidden safe-top safe-x">
         <div className="max-w-6xl lg:max-w-none mx-auto flex items-center justify-between gap-2 px-4 lg:px-6 pb-3">
           <div className="flex min-h-[36px] items-center gap-1.5 sm:gap-2 min-w-0">
-            <Wordmark className="text-[26px] leading-none" />
+            <LogoMark simple className="h-[26px] w-auto shrink-0" />
+            <Wordmark className="text-[27px] leading-none" />
             <span className="hidden sm:flex items-center gap-1 ml-2 text-sm text-white border-l border-white pl-3">
               <Building2 size={12} /> {org.name}
             </span>
@@ -1978,8 +1979,9 @@ function LoginShell({ mode, onChangeMode, children }) {
       <TrackCorner className="absolute inset-x-0 top-0 h-[340px] w-full lg:static lg:h-auto lg:flex-1" />
       <div className="relative mx-auto flex min-h-screen w-full max-w-md flex-col lg:mx-0 lg:max-w-lg">
         <div className="safe-top px-5 pb-10 text-white">
-          <div onClick={handleLogoTap} className="w-14 h-14 select-none pt-4">
-            <Wordmark className="text-[68px] leading-none" />
+          <div onClick={handleLogoTap} data-testid="login-logo" className="w-fit select-none pt-4">
+            <LogoMark className="h-[92px] w-auto" />
+            <Wordmark className="mt-4 text-[60px] leading-none" />
           </div>
           {mode === "admin" && <p className="mt-8 text-sm font-bold">管理者ログイン</p>}
         </div>
@@ -15513,9 +15515,10 @@ function GuardianShell({ children, onExit }) {
     <div className="min-h-screen bg-white flex flex-col" data-testid="guardian-app">
       <header className="bg-orange-500 text-white sticky top-0 z-20 safe-top safe-x">
         <div className="max-w-2xl mx-auto flex items-center justify-between gap-2 px-4 pb-3">
-          <span className="flex items-center gap-2 font-bold text-lg">
-            <Flame className="text-orange-400" size={22} /> RE:SPRINT
-            <span className="text-slate-400 font-normal text-xs">保護者</span>
+          <span className="flex items-center gap-1.5 min-h-[36px]">
+            <LogoMark simple className="h-[26px] w-auto shrink-0" />
+            <Wordmark className="text-[27px] leading-none" />
+            <span className="ml-1 text-xs">保護者</span>
           </span>
           {onExit && (
             <button onClick={onExit} className="p-2.5 -mr-2 rounded-full text-slate-400 hover:text-white" aria-label="ログアウト">
