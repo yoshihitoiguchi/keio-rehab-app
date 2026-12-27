@@ -335,7 +335,8 @@ try {
     await p.goto(BASE, { waitUntil: "networkidle0" });
     const btns = await p.$$eval("button", (a) => a.map((n) => n.innerText.trim()));
     ok(!btns.some((x) => x.includes("管理者")), "ログイン画面に「管理者」の切り替えが出ない");
-    for (let i = 0; i < 5; i++) { await p.click("div.w-14.h-14"); await sleep(80); }
+    ok(await p.$eval('[data-testid="login-logo"] [aria-label="RE:SPRINT"]', (n) => n.getBoundingClientRect().width > 150), "ログイン画面にロゴが出る");
+    for (let i = 0; i < 5; i++) { await p.click('[data-testid="login-logo"]'); await sleep(80); }
     await sleep(300);
     ok((await text(p)).includes("管理者ログイン"), "アイコンを5回タップすると管理者ログインが出る");
   });
