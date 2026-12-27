@@ -357,7 +357,7 @@ function errText(err) {
 
 // 画面右上に表示するビルド識別子。
 // デプロイが反映されているかを一目で確認するためのもの。
-const APP_BUILD = "v15.75";
+const APP_BUILD = "v15.76";
 // 種目の動画の「共通の動画」を書き換えられる組織（v51。ほかの組織の指導者が登録した動画は、その組織にだけ出る）。
 // 新しい組織のひな形でもあるので、管理者画面から削除できない（v61）
 const VIDEO_MASTER_ORG = "keiotf";
@@ -811,6 +811,9 @@ function normalizePlayer(row) {
         practicePlaces: Array.isArray(r.practice_places) ? r.practice_places : [],
         practiceContent: r.practice_content ?? "",
         attachmentId: r.attachment_id ?? null,
+        // v63：痛みの種類と、動画のリンク
+        painType: r.pain_type ?? null,
+        videoUrl: r.video_url ?? null,
       })),
     messages: (row.messages || [])
       .slice()
@@ -3938,10 +3941,6 @@ function ChatPanel({ messages, myRole, title, onSend, roleOptions, hideHeader, p
   const staffRole = useStaffRole();
   const role = roleOptions ? staffRole : null;
   const [sending, setSending] = useState(false);
-  const [showExtra, setShowExtra] = useState(false);
-  const [painType, setPainType] = useState("");
-  const [videoUrl, setVideoUrl] = useState("");
-  const [timestampNote, setTimestampNote] = useState("");
 
   const handleSend = async () => {
     if (!text.trim() && !attachment) return;
@@ -3949,16 +3948,10 @@ function ChatPanel({ messages, myRole, title, onSend, roleOptions, hideHeader, p
     try {
       const body = text.trim() || (attachment?.kind === "video" ? "（動画）" : "（写真）");
       await onSend(body, role, {
-        painType: painType || null,
-        videoUrl: attachment?.url || videoUrl.trim() || null,
-        timestampNote: timestampNote.trim() || null,
+        videoUrl: attachment?.url || null,
       });
       setText("");
       setAttachment(null);
-      setPainType("");
-      setVideoUrl("");
-      setTimestampNote("");
-      setShowExtra(false);
     } catch (err) {
       showMessage("送信できませんでした", { body: errText(err) });
     } finally {
@@ -4024,35 +4017,6 @@ function ChatPanel({ messages, myRole, title, onSend, roleOptions, hideHeader, p
         ))}
       </div>
 
-      {showExtra && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-2">
-          <select
-            value={painType}
-            onChange={(e) => setPainType(e.target.value)}
-            className="border border-slate-300 rounded-lg px-2 py-2.5 text-sm bg-white"
-          >
-            <option value="">痛みの種類（任意）</option>
-            {PAIN_TYPES.map((p) => (
-              <option key={p.value} value={p.value}>
-                {p.label}
-              </option>
-            ))}
-          </select>
-          <input
-            value={timestampNote}
-            onChange={(e) => setTimestampNote(e.target.value)}
-            placeholder="例：0:30の動きを見てほしい"
-            className="border border-slate-300 rounded-lg px-3 py-2.5 text-sm"
-          />
-          <input
-            value={videoUrl}
-            onChange={(e) => setVideoUrl(e.target.value)}
-            placeholder="動画リンク（URL）"
-            className="col-span-1 sm:col-span-2 border border-slate-300 rounded-lg px-3 py-2.5 text-sm"
-          />
-        </div>
-      )}
-
       {attachment && (
         <div className="mb-2 flex items-start gap-2">
           <div className="flex-1">
@@ -4085,9 +4049,9 @@ function ChatPanel({ messages, myRole, title, onSend, roleOptions, hideHeader, p
           送信
         </button>
       </div>
-      <div className="mt-2 flex flex-wrap items-center gap-x-4">
-      {playerId && (
-        <div>
+      {/* 選手の写真・動画は練習日誌に付ける（v15.76。同じ入力を2か所に置かない） */}
+      {playerId && myRole !== "player" && (
+        <div className="mt-2">
           <MediaUploadButton
             playerId={playerId}
             orgId={orgId}
@@ -4098,15 +4062,6 @@ function ChatPanel({ messages, myRole, title, onSend, roleOptions, hideHeader, p
           />
         </div>
       )}
-      {myRole === "player" && (
-      <button
-        onClick={() => setShowExtra((v) => !v)}
-        className="py-2 text-[13px] text-slate-600 underline underline-offset-4"
-      >
-        {showExtra ? "詳細入力を閉じる" : "痛みの種類・動画リンクを付ける"}
-      </button>
-      )}
-      </div>
     </div>
   );
 }
@@ -4332,7 +4287,6 @@ function ConditionSettingsCard({ orgId }) {
     ["pain_min", <>痛みが {numInput(criteria.pain_min.value, (v) => setC("pain_min", { value: num(v, 1, 10) }), "痛みの値")} 以上</>],
     ["pain_days", <>痛み {numInput(criteria.pain_days.min, (v) => setC("pain_days", { min: num(v, 1, 10) }), "痛みの下限")} 以上が {numInput(criteria.pain_days.days, (v) => setC("pain_days", { days: num(v, 2, 14) }), "痛みの日数")} 日続く</>],
     ["sleep_short", <>睡眠 {numInput(criteria.sleep_short.hours, (v) => setC("sleep_short", { hours: num(v, 1, 12) }), "睡眠時間", 0.5)} 時間未満が {numInput(criteria.sleep_short.days, (v) => setC("sleep_short", { days: num(v, 1, 14) }), "睡眠の日数")} 日続く</>],
-    ["condition_bad", <>体調「悪い」</>],
     ["sos", <>SOS</>],
   ];
   return (
@@ -6118,7 +6072,8 @@ function PlayerManagement({ orgId, masterProtocols, coachPlayers, setCoachPlayer
   };
 
   const openUnreplied = (playerId, reportId) => {
-    setListView("injured");
+    const target = coachPlayers.find((x) => x.id === playerId);
+    setListView(target && !isInjured(target) ? "healthy" : "injured");
     setSelectedId(playerId);
     setFocus({ playerId, reportId, at: Date.now() });
   };
@@ -6585,7 +6540,8 @@ function ConditionTrends({ reports, hidePain = false }) {
     load: anyLoad,
     practice: has("practiceMinutes"),
     pain: !hidePain && (reports || []).length > 0, // 怪我人は、痛みのグラフが別にある
-    condition: has("condition"),
+    // 体調（良い・悪い）は v15.76 で入力をやめた。直近14日に記録があるときだけ出す
+    condition: (reports || []).some((r) => r.condition && r.date > localDateStr(new Date(Date.now() - 14 * 86400000))),
   };
   const [shown, setShown] = useState({ sleep: true, load: true, condition: true });
   if (!avail.sleep && !avail.load && !avail.condition) return null;
@@ -9137,7 +9093,7 @@ const PLAYER_TAB_DEFS = [
   { key: "home", label: "ホーム", icon: TrackIcon },
   { key: "menu", label: "補助トレ", icon: BarbellIcon },
   { key: "report", label: "練習日誌", icon: NoteIcon },
-  { key: "chat", label: "連絡・面談", icon: TalkIcon }, // チャットと、面談の申し込み
+  { key: "chat", label: "面談", icon: TalkIcon }, // 面談の枠・申し込み・メモ。チャットは「練習日誌」の中（v15.76）
   { key: "guide", label: "使い方", icon: WhistleIcon },
   { key: "more", label: "その他", icon: MoreIcon },
 ];
@@ -9943,6 +9899,20 @@ function DiaryWithDate({ player, ...rest }) {
   return <DailyRecordForm key={past || "today"} player={player} pastDate={past} picker={picker} {...rest} onSaved={onSaved} />;
 }
 
+// 書く欄に灰色で出す例（v15.76。作者の指示「何を書いていいかわからない」「灰色の文字で例を明示する」）。入力内容で変えない
+const DIARY_EXAMPLE = "例）\nジョグ20分、スクワット5回×3セット\n最後のセットで右の太もも裏が張った。\n接地は先週より軽く感じた。";
+
+// 日誌に付けた動画のリンク
+function DiaryVideoLink({ url }) {
+  const href = safeHref(url);
+  if (!href) return null;
+  return (
+    <a href={href} target="_blank" rel="noreferrer" className="mt-1.5 block truncate py-1.5 text-sm font-bold text-blue-600 underline underline-offset-4">
+      動画を見る<span className="ml-2 text-xs font-normal text-slate-500">{href.replace(/^https?:\/\//, "")}</span>
+    </a>
+  );
+}
+
 // pastDate：過去の日の分を書くときの日付（null＝今日）
 function DailyRecordForm({ orgId, player, protocol, mode = "self", onSaved, onSos, pastDate = null, picker = null }) {
   const settings = useConditionSettings();
@@ -9978,7 +9948,6 @@ function DailyRecordForm({ orgId, player, protocol, mode = "self", onSaved, onSo
     };
   });
   const start = { ...(prev0 || {}), ...draft0 };
-  const [condition, setCondition] = useState(draft0.condition ?? null);
   const [vas, setVas] = useState(start.vas ?? 3);
   const [fatigue, setFatigue] = useState(start.fatigue ?? 3);
   const [sleepQuality, setSleepQuality] = useState(start.sleepQuality ?? 7);
@@ -9989,7 +9958,11 @@ function DailyRecordForm({ orgId, player, protocol, mode = "self", onSaved, onSo
   const [painSites, setPainSites] = useState(draft0.painSites ?? {});
   const [painOpen, setPainOpen] = useState(draft0.painOpen ?? Object.keys(draft0.painSites || {}).length > 0);
   const [honne, setHonne] = useState(draft0.honne ?? "");
-  const [stamp, setStamp] = useState(draft0.stamp ?? null);
+  // スタンプ（やりきった など）は育成チームだけ（v15.76。作者の指示「大人向けには不要」）
+  const withStamps = useIsYouth();
+  const [stamp, setStamp] = useState((withStamps && draft0.stamp) || null);
+  const [painType, setPainType] = useState(draft0.painType ?? null);
+  const [videoUrl, setVideoUrl] = useState(draft0.videoUrl ?? null); // 動画のリンク。写真・動画のファイルとはどちらか1つ
   // 怪我用（これまでと同じ）
   const [selfCompensation, setSelfCompensation] = useState(draft0.selfCompensation ?? false);
   const [selfSevereSymptom, setSelfSevereSymptom] = useState(draft0.selfSevereSymptom ?? false);
@@ -10009,18 +9982,28 @@ function DailyRecordForm({ orgId, player, protocol, mode = "self", onSaved, onSo
     }
     writeDraft(draftKey, {
       date: pastDate || todayStr(),
-      condition, vas, fatigue, sleepQuality, sleepHours, mental, practiceMinutes, sessionRpe,
-      painSites, painOpen, honne, stamp, selfCompensation, selfSevereSymptom, fearLevel, slippingContact, rpe,
+      vas, fatigue, sleepQuality, sleepHours, mental, practiceMinutes, sessionRpe,
+      painSites, painOpen, honne, stamp, painType, videoUrl, selfCompensation, selfSevereSymptom, fearLevel, slippingContact, rpe,
     });
-  }, [condition, vas, fatigue, sleepQuality, sleepHours, mental, practiceMinutes, sessionRpe, painSites, painOpen, honne, stamp,
+  }, [vas, fatigue, sleepQuality, sleepHours, mental, practiceMinutes, sessionRpe, painSites, painOpen, honne, stamp, painType, videoUrl,
       selfCompensation, selfSevereSymptom, fearLevel, slippingContact, rpe]);
+
+  // 患部かほかの場所に痛みがあるときだけ、痛みの種類を出す
+  const hasPain = (injured && vas > 0) || (items.pain && painOpen);
+  const addVideoLink = async () => {
+    const t = await askText("動画のリンク", { placeholder: "https://", okLabel: "付ける" });
+    if (!t || !t.trim()) return;
+    const href = safeHref(t);
+    if (!href || href.length > 2000) {
+      setError("リンクは https:// から始まるものを入れてください");
+      return;
+    }
+    setError(null);
+    setVideoUrl(href);
+  };
 
   const handleSubmit = async () => {
     setError(null);
-    if (items.condition && !condition) {
-      setError("体調の「良い」か「悪い」を選んでください");
-      return;
-    }
     setSending(true);
     const prevVas = earlier.length ? earlier[earlier.length - 1].vas : null;
     const sitesToSave = items.pain && painOpen ? painSites : {};
@@ -10037,8 +10020,7 @@ function DailyRecordForm({ orgId, player, protocol, mode = "self", onSaved, onSo
       sleep_hours: items.sleep_hours ? sleepHours : null,
       practice_minutes: items.practice_minutes ? practiceMinutes : null,
       session_rpe: items.rpe && (practicing || !items.practice_minutes) ? sessionRpe : null,
-      condition: items.condition ? condition : null,
-      stamp: items.honne ? stamp : null,
+      stamp: items.honne && withStamps ? stamp : null,
       entered_by: isSelf ? "self" : "staff",
       entered_by_role: isSelf ? null : staffRole,
       self_compensation: injured ? selfCompensation : null,
@@ -10047,6 +10029,9 @@ function DailyRecordForm({ orgId, player, protocol, mode = "self", onSaved, onSo
       slipping_contact: injured && player.currentPhase >= 6 ? slippingContact : null,
       rpe: injured && player.currentPhase >= 7 ? rpe : null,
       attachment_id: reportMedia?.id ?? null,
+      // v63 の列。付けたときだけ送る
+      ...(hasPain && painType ? { pain_type: painType } : {}),
+      ...(videoUrl ? { video_url: videoUrl } : {}),
     };
     try {
       const [inserted] = await sbInsert("reports", row);
@@ -10073,6 +10058,8 @@ function DailyRecordForm({ orgId, player, protocol, mode = "self", onSaved, onSo
       setSelfCompensation(false);
       setSelfSevereSymptom(false);
       setReportMedia(null);
+      setPainType(null);
+      setVideoUrl(null);
     } catch (err) {
       setError(errText(err));
     } finally {
@@ -10084,48 +10071,94 @@ function DailyRecordForm({ orgId, player, protocol, mode = "self", onSaved, onSo
   return (
     <div className="card" data-testid="daily-record-form">
       {picker}
-      <div className="flex items-center justify-between gap-2 mb-1">
-        <p className="heading">{pastDate ? <>{formatReportDate(pastDate)}<span className="text-sm">の練習日誌</span></> : isSelf ? "今日のコンディション" : <>{player.name} の今日の記録<span className="text-sm">（代わりに入力）</span></>}</p>
-        {isSelf && onSos && (
-          <button
-            type="button"
-            onClick={onSos}
-            className={`shrink-0 flex items-center gap-1 px-3 py-2 rounded-md text-xs font-bold ${
-              player.sos ? "bg-red-50 text-red-600" : "bg-red-500 text-white"
-            }`}
-            data-testid="sos-button"
-          >
-            <AlertTriangle size={14} /> {player.sos ? "SOS 送信済み" : "SOS"}
-          </button>
-        )}
-      </div>
-      {prev0 && prev0.date && (
-        <p className="text-xs text-slate-500 mb-1" data-testid="report-prefill-note">
-          前回（{Number(prev0.date.slice(5, 7))}/{Number(prev0.date.slice(8, 10))}）の値から始めています。
-        </p>
+      {isSelf && onSos && (
+        <button
+          type="button"
+          onClick={onSos}
+          className={`mb-5 flex w-full min-h-[60px] items-center gap-3 rounded-2xl px-5 text-left ${
+            player.sos ? "bg-red-50 text-red-600" : "bg-red-500 text-white"
+          }`}
+          data-testid="sos-button"
+        >
+          <AlertTriangle size={26} className="shrink-0" />
+          <span className="font-num text-[36px] leading-none">SOS</span>
+          <span className="text-sm font-bold">{player.sos ? "送信済み" : "すぐに連絡がほしい"}</span>
+        </button>
+      )}
+      <p className="heading">{pastDate ? <>{formatReportDate(pastDate)}<span className="text-sm">の練習日誌</span></> : isSelf ? "今日の練習日誌" : <>{player.name} の今日の記録<span className="text-sm">（代わりに入力）</span></>}</p>
+
+      {(items.honne || isSelf) && (
+        <div className="pt-3 pb-5" data-testid="diary-write">
+          {items.honne && (
+            <>
+              <label htmlFor="diary-text" className="block text-base font-bold text-slate-900 mb-2">
+                {pastDate ? "この日のメニューと気づき" : "今日のメニューと気づき"}
+              </label>
+              <textarea
+                id="diary-text"
+                value={honne}
+                onChange={(e) => setHonne(e.target.value)}
+                rows={6}
+                placeholder={DIARY_EXAMPLE}
+                className="block w-full rounded-xl border-2 border-slate-900 bg-white px-4 py-3 text-base leading-relaxed placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+              {withStamps && (
+                <div className="flex flex-wrap gap-1.5 mt-2" data-testid="stamps">
+                  {STAMPS.map((st) => (
+                    <button
+                      key={st.key}
+                      type="button"
+                      onClick={() => setStamp(stamp === st.key ? null : st.key)}
+                      className={`px-4 min-h-[40px] rounded-full text-sm font-bold ${
+                        stamp === st.key ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-500"
+                      }`}
+                    >
+                      {st.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+          {isSelf && (
+            <div className="mt-2" data-testid="diary-media">
+              {reportMedia ? (
+                <AttachmentPreview url={reportMedia.url} kind={reportMedia.kind} />
+              ) : videoUrl ? (
+                <DiaryVideoLink url={videoUrl} />
+              ) : (
+                <div className="flex flex-wrap items-center gap-x-4">
+                  <MediaUploadButton
+                    playerId={player.id}
+                    orgId={orgId}
+                    context="report"
+                    contextId={pastDate || todayStr()}
+                    label="写真・動画を付ける"
+                    onUploaded={(m) => setReportMedia(m)}
+                  />
+                  <button type="button" onClick={addVideoLink} className="min-h-[44px] text-[13px] text-slate-600 underline underline-offset-4">
+                    リンクで付ける
+                  </button>
+                </div>
+              )}
+              {(reportMedia || videoUrl) && (
+                <button
+                  type="button"
+                  onClick={() => { setReportMedia(null); setVideoUrl(null); }}
+                  className="block min-h-[40px] text-[13px] text-slate-600 underline underline-offset-4"
+                >
+                  取り消す
+                </button>
+              )}
+            </div>
+          )}
+        </div>
       )}
 
-      {items.condition && (
-        <div className="py-2 grid grid-cols-2 gap-2" data-testid="condition-buttons">
-          <button
-            type="button"
-            onClick={() => setCondition("good")}
-            className={`min-h-[64px] rounded-2xl text-lg font-bold flex items-center justify-center gap-1.5 ${
-              condition === "good" ? "bg-green-600 text-white" : "bg-slate-100 text-slate-500"
-            }`}
-          >
-            体調 良い
-          </button>
-          <button
-            type="button"
-            onClick={() => setCondition("bad")}
-            className={`min-h-[64px] rounded-2xl text-lg font-bold flex items-center justify-center gap-1.5 ${
-              condition === "bad" ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-500"
-            }`}
-          >
-            体調 悪い
-          </button>
-        </div>
+      {prev0 && prev0.date && (
+        <p className="text-xs text-slate-500 mb-3" data-testid="report-prefill-note">
+          下の数字は、前回（{Number(prev0.date.slice(5, 7))}/{Number(prev0.date.slice(8, 10))}）の値から始めています。
+        </p>
       )}
 
       {(items.fatigue || items.sleep_quality || items.sleep_hours) && (
@@ -10217,6 +10250,27 @@ function DailyRecordForm({ orgId, player, protocol, mode = "self", onSaved, onSo
         </div>
       )}
 
+      {hasPain && (
+        <div className={sectionCls} data-testid="pain-type">
+          <p className="text-sm text-slate-900 mb-2">痛みの種類</p>
+          <div className="flex flex-wrap gap-1.5">
+            {PAIN_TYPES.map((t) => (
+              <button
+                key={t.value}
+                type="button"
+                onClick={() => setPainType(painType === t.value ? null : t.value)}
+                aria-pressed={painType === t.value}
+                className={`px-3.5 min-h-[40px] rounded-full text-[13px] font-bold ${
+                  painType === t.value ? "bg-red-500 text-white" : "bg-slate-100 text-slate-600"
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {injured && (
         <div className={`${sectionCls} space-y-1`}>
           <label className="flex items-start gap-3 text-sm text-slate-700 py-1.5">
@@ -10241,46 +10295,6 @@ function DailyRecordForm({ orgId, player, protocol, mode = "self", onSaved, onSo
               <span className="font-num w-10 text-right text-[30px] leading-none text-slate-900">{rpe}</span>
             </div>
           )}
-        </div>
-      )}
-
-      {items.honne && (
-        <div className={sectionCls}>
-          <textarea
-            value={honne}
-            onChange={(e) => setHonne(e.target.value)}
-            rows={2}
-            placeholder={isSelf ? "やったこと・感じたこと（なくても記録できます）" : "メモ"}
-            aria-label="やったこと・感じたこと"
-            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-          />
-          <div className="flex flex-wrap gap-1.5 mt-2" data-testid="stamps">
-            {STAMPS.map((st) => (
-              <button
-                key={st.key}
-                type="button"
-                onClick={() => setStamp(stamp === st.key ? null : st.key)}
-                className={`px-4 min-h-[40px] rounded-full text-sm font-bold ${
-                  stamp === st.key ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-500"
-                }`}
-              >
-                {st.label}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {isSelf && injured && (
-        <div className="py-2 border-t border-slate-100 flex items-center justify-between">
-          <p className="text-xs text-slate-500">写真・動画</p>
-          <MediaUploadButton playerId={player.id} orgId={orgId} context="report" contextId={pastDate || todayStr()} onUploaded={(m) => setReportMedia(m)} />
-        </div>
-      )}
-      {reportMedia && (
-        <div className="mb-2">
-          <AttachmentPreview url={reportMedia.url} kind={reportMedia.kind} />
-          <button onClick={() => setReportMedia(null)} className="text-xs text-slate-400 underline mt-1 py-2">取り消す</button>
         </div>
       )}
 
@@ -10337,8 +10351,12 @@ function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, 
       return "home";
     }
   });
+  // 練習日誌のタブの中：'write'（日誌を書く・見返す）| 'talk'（指導者とのチャット）
+  const [diaryView, setDiaryView] = useState("write");
+  const talking = tab === "report" && diaryView === "talk";
   const changeTab = (t) => {
     setTab(t);
+    setDiaryView("write");
     try {
       window.sessionStorage.setItem(TAB_KEY, t);
     } catch {
@@ -10357,7 +10375,7 @@ function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, 
     writeDraft(seenKey, lastStaffId);
     return lastStaffId;
   });
-  const unreadStaff = tab === "chat" ? 0 : player.messages.filter((m) => m.sender === "staff" && Number(m.id) > seenId).length;
+  const unreadStaff = talking ? 0 : player.messages.filter((m) => m.sender === "staff" && Number(m.id) > seenId).length;
   // 日報へのコメント：指導者からの未読（この端末で最後に見たコメントより新しいもの）
   const commentSeenKey = `resprint.reportSeen.${player.id}`;
   const staffComments = (player.reportComments || []).filter((c) => c.sender !== "player");
@@ -10379,11 +10397,11 @@ function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, 
     refreshPush(sbRpc, { orgId, role: "player", playerId: player.id });
   }, [orgId, player.id]);
   useEffect(() => {
-    if (tab === "chat" && lastStaffId > seenId) {
+    if (talking && lastStaffId > seenId) {
       setSeenId(lastStaffId);
       writeDraft(seenKey, lastStaffId);
     }
-  }, [tab, lastStaffId]);
+  }, [talking, lastStaffId]);
 
   const [error, setError] = useState(null);
   // 面談を予約した直後のお知らせ（日時）
@@ -10541,8 +10559,60 @@ function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, 
     setMyPlayer((prev) => ({ ...prev, treatments: prev.treatments.filter((t) => t.id !== id) }));
   };
 
+  // 面談の予約：「面談」タブにいつも出し、ホームには予約か空き枠があるときだけ出す
+  const bookingCard = (
+    <div id="meeting-booking" className="card scroll-mt-24">
+      <p className="heading mb-1">
+        面談予約
+      </p>
+      <p className="text-xs text-slate-400 mb-3">
+        枠を選ぶと面談が決まります。
+      </p>
+
+      {bookedSlot ? (
+        <div className="bg-blue-50 rounded-lg px-4 py-3 space-y-2">
+          <p className="text-sm text-blue-700 font-bold">予約済み：{bookedSlot.datetime}</p>
+          {bookedSlot.zoomUrl ? (
+            <a
+              href={safeHref(bookedSlot.zoomUrl)}
+              target="_blank"
+              rel="noreferrer"
+              className="flex items-center justify-center gap-2 py-2.5 rounded-lg bg-blue-600 text-white text-sm font-bold hover:bg-blue-700"
+            >
+              面談に参加
+            </a>
+          ) : (
+            <p className="text-xs text-blue-500">オンライン会議URLは指導者側で準備中です。</p>
+          )}
+          <AddToCalendar slot={bookedSlot} />
+        </div>
+      ) : (
+        <div className="space-y-2">
+          {availableSlots.length === 0 && (
+            <p className="text-xs text-slate-400">現在予約可能な枠がありません。</p>
+          )}
+          {availableSlots.map((s) => (
+            <button
+              key={s.id}
+              onClick={() => handleBookSlot(s.id)}
+              className="w-full flex items-center justify-between px-4 py-2.5 rounded-lg border border-slate-200 hover:border-blue-400 hover:bg-blue-50 text-sm"
+            >
+              <span className="text-left">
+                <span className="block text-slate-600">{s.datetime}</span>
+                <span className="block text-[11px] text-slate-400">
+                  {(s.matchedRoles || []).map((r) => SCHEDULING_ROLE_LABELS[r]).join("・")}
+                </span>
+              </span>
+              <span className="text-blue-600 font-bold text-xs shrink-0">この枠で予約</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+
   const TABS = PLAYER_TAB_DEFS.filter((t) => hasProtocol || t.key !== "menu").map((t) =>
-    t.key === "chat" ? { ...t, badge: unreadStaff } : t.key === "report" ? { ...t, badge: unreadComments } : t
+    t.key === "report" ? { ...t, badge: unreadStaff + unreadComments } : t
   );
 
   return (
@@ -10625,56 +10695,7 @@ function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, 
 
           <WeeklyReview player={player} />
 
-          {(hasProtocol || bookedSlot || availableSlots.length > 0) && (
-          <div id="meeting-booking" className="card scroll-mt-24">
-            <p className="heading mb-1">
-              面談予約
-            </p>
-            <p className="text-xs text-slate-400 mb-3">
-              枠を選ぶと面談が決まります。
-            </p>
-
-            {bookedSlot ? (
-              <div className="bg-blue-50 rounded-lg px-4 py-3 space-y-2">
-                <p className="text-sm text-blue-700 font-bold">予約済み：{bookedSlot.datetime}</p>
-                {bookedSlot.zoomUrl ? (
-                  <a
-                    href={safeHref(bookedSlot.zoomUrl)}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="flex items-center justify-center gap-2 py-2.5 rounded-lg bg-blue-600 text-white text-sm font-bold hover:bg-blue-700"
-                  >
-                    面談に参加
-                  </a>
-                ) : (
-                  <p className="text-xs text-blue-500">オンライン会議URLは指導者側で準備中です。</p>
-                )}
-                <AddToCalendar slot={bookedSlot} />
-              </div>
-            ) : (
-              <div className="space-y-2">
-                {availableSlots.length === 0 && (
-                  <p className="text-xs text-slate-400">現在予約可能な枠がありません。</p>
-                )}
-                {availableSlots.map((s) => (
-                  <button
-                    key={s.id}
-                    onClick={() => handleBookSlot(s.id)}
-                    className="w-full flex items-center justify-between px-4 py-2.5 rounded-lg border border-slate-200 hover:border-blue-400 hover:bg-blue-50 text-sm"
-                  >
-                    <span className="text-left">
-                      <span className="block text-slate-600">{s.datetime}</span>
-                      <span className="block text-[11px] text-slate-400">
-                        {(s.matchedRoles || []).map((r) => SCHEDULING_ROLE_LABELS[r]).join("・")}
-                      </span>
-                    </span>
-                    <span className="text-blue-600 font-bold text-xs shrink-0">この枠で予約</span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-          )}
+          {(bookedSlot || availableSlots.length > 0) && bookingCard}
         </>
       )}
 
@@ -10731,6 +10752,34 @@ function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, 
       )}
 
       {tab === "report" && (
+        <div className="flex gap-6" role="tablist" aria-label="練習日誌" data-testid="diary-switch">
+          {[
+            ["write", "日誌", 0],
+            ["talk", "連絡", unreadStaff],
+          ].map(([k, label, badge]) => (
+            <button
+              key={k}
+              type="button"
+              role="tab"
+              aria-selected={diaryView === k}
+              onClick={() => {
+                setDiaryView(k);
+                window.scrollTo(0, 0);
+              }}
+              className={`flex min-h-[44px] items-center gap-1.5 border-b-[3px] text-xl font-bold ${
+                diaryView === k ? "border-slate-900 text-slate-900" : "border-transparent text-slate-400"
+              }`}
+            >
+              {label}
+              {badge > 0 && (
+                <span className="min-w-[20px] rounded-full bg-red-500 px-1.5 text-center text-xs leading-5 text-white">{badge}</span>
+              )}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {tab === "report" && diaryView === "write" && (
         <>
           <DiaryWithDate
             orgId={orgId}
@@ -10756,18 +10805,22 @@ function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, 
         </>
       )}
 
+      {talking && (
+        <ChatPanel
+          playerId={player.id}
+          orgId={orgId}
+          messages={player.messages}
+          myRole="player"
+          title="指導者とのチャット"
+          draftKey={`resprint.draft.chat.${player.id}`}
+          tall
+          onSend={sendPlayerMessage}
+        />
+      )}
+
       {tab === "chat" && (
         <>
-          <ChatPanel
-            playerId={player.id}
-            orgId={orgId}
-            messages={player.messages}
-            myRole="player"
-            title="指導者とのチャット"
-            draftKey={`resprint.draft.chat.${player.id}`}
-            tall
-            onSend={sendPlayerMessage}
-          />
+          {(hasProtocol || bookedSlot || availableSlots.length > 0) && bookingCard}
 
           <ConsultationRequestCard orgId={orgId} player={player} setMyPlayer={setMyPlayer} />
 
@@ -11790,13 +11843,13 @@ function buildExports(players, protocols, anonymous) {
     reports: {
       file: "練習日誌.csv",
       // v15.40：毎日のコンディションの列を後ろに足した（前の列の並びは変えない）
-      header: ["選手", "日付", "痛み", "疲労度", "睡眠の質", "気分", "恐怖心", "抜ける接地", "RPE", "やったこと・感じたこと",
-        "体調", "睡眠時間", "練習時間（分）", "きつさ（0〜10）", "負荷", "痛みの部位", "スタンプ", "入力"],
+      header: ["選手", "日付", "痛み", "疲労度", "睡眠の質", "気分", "恐怖心", "抜ける接地", "RPE", "メニューと気づき",
+        "体調", "睡眠時間", "練習時間（分）", "きつさ（0〜10）", "負荷", "痛みの部位", "スタンプ", "入力", "痛みの種類"],
       rows: players.flatMap((p, i) =>
         p.reports.map((r) => [nameOf(p, i), r.date || "", r.vas ?? "", r.fatigue ?? "", r.sleepQuality ?? "", r.mental ?? "", r.fear ?? "", r.slippingContact == null ? "" : r.slippingContact ? "あり" : "なし", r.rpe ?? "", anonymous ? "" : r.honne || "",
           r.condition === "good" ? "良い" : r.condition === "bad" ? "悪い" : "", r.sleepHours ?? "", r.practiceMinutes ?? "", r.sessionRpe ?? "",
           sessionLoadOf(r) ?? "", Object.entries(r.painSites || {}).map(([k, n]) => `${siteLabel(k)} ${n}`).join(" / "),
-          r.stamp ? stampLabel(r.stamp) : "", r.enteredBy === "staff" ? "指導者" : r.enteredBy === "self" ? "本人" : ""])
+          r.stamp ? stampLabel(r.stamp) : "", r.enteredBy === "staff" ? "指導者" : r.enteredBy === "self" ? "本人" : "", PAIN_TYPE_LABELS[r.painType] || ""])
       ),
     },
     phases: {
@@ -12077,7 +12130,7 @@ function MeetingNotes({ player, viewer }) {
           player_id: player.id,
           sender: "staff",
           staff_role: role,
-          content: `【面談の記録】${date ? date + " の" : ""}面談のメモを追加しました。「連絡・面談」で読めます。`,
+          content: `【面談の記録】${date ? date + " の" : ""}面談のメモを追加しました。「面談」で読めます。`,
         });
       } catch {
         // 知らせられなくても、メモは保存できている
@@ -12402,14 +12455,18 @@ function TodayMeetings({ slots, players, onOpen }) {
 
 function UnrepliedReports({ players, onOpen }) {
   const nowMin = Math.floor(Date.now() / 60000); // 1分ごとに対象を見直す
+  const youth = useIsYouth(); // 育成チームは今までどおり（練習ノートは別の一覧で見る）
   const candidates = useMemo(
     () =>
       players
-        // 怪我人と、復帰して間もない（復帰者リストに移る前の）選手だけ。怪我をしていない人の毎日の記録は含めない
-        .filter((p) => !p.isDemo && (isInjured(p) || (p.protocolId && !isGraduatedOut(p))))
-        .flatMap((p) => p.reports.filter((r) => isRecentReport(r, nowMin * 60000)).map((r) => ({ player: p, report: r })))
+        // 怪我人と、復帰して間もない（復帰者リストに移る前の）選手だけ。怪我をしていない人の毎日の記録は、
+        //   写真・動画が付いたものだけ（v15.76。以前はチャットで届いていたため、見落とさないように）
+        .filter((p) => !p.isDemo)
+        .flatMap((p) => p.reports
+          .filter((r) => isInjured(p) || (p.protocolId && !isGraduatedOut(p)) || (!youth && (r.attachmentId || r.videoUrl)))
+          .filter((r) => isRecentReport(r, nowMin * 60000)).map((r) => ({ player: p, report: r })))
         .sort((a, b) => b.report.date.localeCompare(a.report.date) || Number(b.report.id) - Number(a.report.id)),
-    [players, nowMin]
+    [players, nowMin, youth]
   );
   const ids = candidates.map((c) => c.report.id).join(",");
   const [replied, setReplied] = useState(null); // 返事の付いた日報の ID。読めないとき（DB の更新前など）は null でカードを出さない
@@ -12489,6 +12546,8 @@ function UnrepliedReports({ players, onOpen }) {
   );
 }
 
+// 日誌に写真・動画・リンク・痛みの種類が付いているか
+const hasDiaryExtra = (r) => Boolean(r.attachmentId || r.videoUrl || r.painType);
 function ReportThread({ player, viewer, focusReportId = null, focusAt = null }) {
   const staff = viewer === "staff";
   const [comments, setComments] = useState([]);
@@ -12536,9 +12595,10 @@ function ReportThread({ player, viewer, focusReportId = null, focusAt = null }) 
   // 指導者：本音・コメント・リアクションのある日報（最新の日報は必ず）。選手：自分の日報すべて（返事がなくても見返せる）
   const isFocus = (r) => focusReportId !== null && String(r.id) === String(focusReportId);
   const list = staff
-    ? all.filter((r, i) => i === 0 || isFocus(r) || of(r.id).length > 0 || reactionsOf(r.id).length > 0 || (r.honne || "").trim())
+    ? all.filter((r, i) => i === 0 || isFocus(r) || of(r.id).length > 0 || reactionsOf(r.id).length > 0 || (r.honne || "").trim() || hasDiaryExtra(r))
     : all;
   const shown = showAll ? list.slice(0, 30) : list.slice(0, 3);
+  const attachments = useAttachmentMap(shown.map((r) => r.attachmentId));
 
   // 「まだ返事していない日報」から開いたとき：その日報まで画面を送り、すぐ返事できるようにする
   useEffect(() => {
@@ -12645,6 +12705,15 @@ function ReportThread({ player, viewer, focusReportId = null, focusAt = null }) 
                 {(r.honne || "").trim() || "文章の記入なし"}
               </p>
             ) : null}
+            {r.painType && (
+              <p className="mt-1 text-xs text-slate-600">
+                痛みの種類：<span className="font-bold text-slate-800">{PAIN_TYPE_LABELS[r.painType] || r.painType}</span>
+              </p>
+            )}
+            {attachments[r.attachmentId] && (
+              <AttachmentPreview url={attachments[r.attachmentId].public_url} kind={attachments[r.attachmentId].kind} />
+            )}
+            {r.videoUrl && <DiaryVideoLink url={r.videoUrl} />}
             {reactionsReady && (
               <ReportReactions reactions={reactionsOf(r.id)} staff={staff} role={role} busy={reacting} onToggle={(kind) => toggleReaction(r, kind)}>
                 {staff && openId !== r.id && commentButton(r)}
