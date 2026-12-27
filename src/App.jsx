@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from "react";
-import {
+import { SentStamp, TeamLap,
   TrackLap, TrackCorner, Wordmark, MoodFace,
   TrackIcon, BarbellIcon, NoteIcon, TalkIcon, WhistleIcon, MoreIcon, BibIcon, StepsIcon, DateIcon, PlateIcon,
 } from "./brand.jsx";
@@ -357,7 +357,7 @@ function errText(err) {
 
 // 画面右上に表示するビルド識別子。
 // デプロイが反映されているかを一目で確認するためのもの。
-const APP_BUILD = "v15.68";
+const APP_BUILD = "v15.69";
 // 種目の動画の「共通の動画」を書き換えられる組織（v51。ほかの組織の指導者が登録した動画は、その組織にだけ出る）。
 // 新しい組織のひな形でもあるので、管理者画面から削除できない（v61）
 const VIDEO_MASTER_ORG = "keiotf";
@@ -980,8 +980,9 @@ function CriteriaResult({ report, staffView }) {
   return (
     <div className="space-y-2">
       {!staffView && (
-        <div className="border-b border-slate-200 pb-2">
-          <p className="text-sm text-green-700 font-bold">指導者に送信しました</p>
+        <div className="flex items-center gap-4 border-b border-slate-200 pb-5 pt-2">
+          <SentStamp />
+          <p className="text-lg text-green-700 font-bold">指導者に送信しました</p>
         </div>
       )}
       <div>
@@ -3948,7 +3949,7 @@ function ChatPanel({ messages, myRole, title, onSend, roleOptions, hideHeader, p
         {messages.map((m) => (
           <div key={m.id} className={`flex ${m.sender === myRole ? "justify-end" : "justify-start"}`}>
             <div
-              className={`max-w-[75%] rounded-2xl px-3 py-2 text-sm whitespace-pre-wrap break-words ${
+              className={`max-w-[78%] rounded-2xl px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap break-words ${
                 m.sender === myRole ? "bg-blue-600 text-white" : "bg-slate-100 text-slate-700"
               }`}
             >
@@ -3992,12 +3993,6 @@ function ChatPanel({ messages, myRole, title, onSend, roleOptions, hideHeader, p
         ))}
       </div>
 
-      <button
-        onClick={() => setShowExtra((v) => !v)}
-        className="text-xs text-blue-600 hover:underline mb-1 py-2"
-      >
-        {showExtra ? "詳細入力を閉じる" : "＋ 痛みの種類・動画リンクなど詳細を追加"}
-      </button>
       {showExtra && (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-2">
           <select
@@ -4042,17 +4037,6 @@ function ChatPanel({ messages, myRole, title, onSend, roleOptions, hideHeader, p
           </button>
         </div>
       )}
-      {playerId && (
-        <div className="mb-2">
-          <MediaUploadButton
-            playerId={playerId}
-            orgId={orgId}
-            context="message"
-            label={attachment ? "別の写真・動画に差し替える" : "写真・動画を添付"}
-            onUploaded={(r) => setAttachment({ url: r.url, kind: r.kind })}
-          />
-        </div>
-      )}
       {roleOptions && <QuickReplies orgId={orgId} onPick={(v) => setText((t) => (t.trim() ? `${t} ${v}` : v))} />}
       <div className="flex flex-wrap gap-2">
         <input
@@ -4060,15 +4044,35 @@ function ChatPanel({ messages, myRole, title, onSend, roleOptions, hideHeader, p
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => isEnterKey(e) && handleSend()}
           placeholder="メッセージを入力"
-          className="flex-1 min-w-0 border border-slate-300 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+          className="h-12 flex-1 min-w-0 rounded-full border-2 border-slate-200 bg-white px-4 text-[15px] focus:border-slate-900 focus:outline-none"
         />
         <button
           onClick={handleSend}
           disabled={sending}
-          className="px-4 py-2.5 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 disabled:bg-slate-300"
+          className="h-12 rounded-full bg-blue-600 px-5 text-white text-[15px] font-bold disabled:bg-slate-300"
         >
           送信
         </button>
+      </div>
+      <div className="mt-2 flex flex-wrap items-center gap-x-4">
+      {playerId && (
+        <div>
+          <MediaUploadButton
+            playerId={playerId}
+            orgId={orgId}
+            context="message"
+            plain
+            label={attachment ? "別の写真・動画に差し替える" : "写真・動画を添付"}
+            onUploaded={(r) => setAttachment({ url: r.url, kind: r.kind })}
+          />
+        </div>
+      )}
+      <button
+        onClick={() => setShowExtra((v) => !v)}
+        className="py-2 text-[13px] text-slate-600 underline underline-offset-4"
+      >
+        {showExtra ? "詳細入力を閉じる" : "痛みの種類・動画リンクを付ける"}
+      </button>
       </div>
     </div>
   );
@@ -6077,6 +6081,15 @@ function PlayerManagement({ orgId, masterProtocols, coachPlayers, setCoachPlayer
     );
   };
 
+  // 選手を選ぶ。スマホ（1列表示）では、詳細まで画面を送る
+  const openPlayer = (id) => {
+    setSelectedId(id);
+    setFocus(null);
+    if (window.matchMedia("(max-width: 1023px)").matches) {
+      setTimeout(() => detailRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+    }
+  };
+
   const openUnreplied = (playerId, reportId) => {
     setListView("injured");
     setSelectedId(playerId);
@@ -6134,16 +6147,32 @@ function PlayerManagement({ orgId, masterProtocols, coachPlayers, setCoachPlayer
             怪我をしていない人 ({healthyPlayers.length})
           </button>
         </div>
-        <div className="px-4 pt-5 pb-2">
-          <p className="heading">
-            {listView === "injured" ? "怪我人" : "復帰者を含む"} {visiblePlayers.length}名
-            {visiblePlayers.length > 0 && (
-              <span className="text-sm text-slate-500 ml-2">
-                今日の日報 {visiblePlayers.filter((p) => reportedToday(p)).length}/{visiblePlayers.length}
-              </span>
-            )}
-          </p>
-        </div>
+        {listView === "injured" && visiblePlayers.length > 0 ? (
+          <div className="bg-orange-500 px-2 py-4">
+            <TeamLap
+              members={visiblePlayers.map((p) => ({ id: p.id, name: p.name, phase: p.currentPhase, count: phaseCountOf(protocolOf(p)) }))}
+              onSelect={openPlayer}
+            >
+              <p className="text-sm font-bold">
+                怪我人 <span className="font-num text-[64px] leading-[0.85]">{visiblePlayers.length}</span>名
+                <span className="mt-2 block font-normal">
+                  今日の日報 {visiblePlayers.filter((p) => reportedToday(p)).length}/{visiblePlayers.length}
+                </span>
+              </p>
+            </TeamLap>
+          </div>
+        ) : (
+          <div className="px-4 pt-5 pb-2">
+            <p className="heading">
+              {listView === "injured" ? "怪我人" : "復帰者を含む"} {visiblePlayers.length}名
+              {visiblePlayers.length > 0 && (
+                <span className="text-sm text-slate-500 ml-2">
+                  今日の日報 {visiblePlayers.filter((p) => reportedToday(p)).length}/{visiblePlayers.length}
+                </span>
+              )}
+            </p>
+          </div>
+        )}
         {listView === "healthy" && visiblePlayers.length > 0 && (
           <div className="px-4 py-2 border-b border-slate-200 flex flex-wrap gap-1.5" data-testid="healthy-filters">
             {[
@@ -6165,7 +6194,7 @@ function PlayerManagement({ orgId, masterProtocols, coachPlayers, setCoachPlayer
           </div>
         )}
         {visiblePlayers.length > 0 && (
-          <div className="px-4 pb-4 pt-1 border-b border-slate-200 flex gap-2">
+          <div className="px-4 py-4 border-b border-slate-200 flex gap-2">
             <input
               type="search"
               value={query}
@@ -6425,14 +6454,10 @@ function DailyBars({ reports, valueOf, max, tickSteps, label, unit = "", color =
   const latest = vals[vals.length - 1];
   return (
     <div data-testid={testId}>
-      <p className="text-xs text-slate-500 flex justify-between gap-2">
-        <span>{label}</span>
+      <p className="text-xs text-slate-500 flex items-baseline justify-between gap-2">
+        <span className="text-sm text-slate-900">{label}</span>
         <span className="shrink-0">
-          {shortDateJa(latest.key)}{" "}
-          <span className="font-bold text-slate-700">
-            {latest.v}
-            {unit}
-          </span>
+          {shortDateJa(latest.key)} <NumUnit value={`${latest.v}${unit}`} size={26} />
         </span>
       </p>
       <svg viewBox={`0 0 ${w} ${base + 18}`} className="w-full max-w-xl mt-1" role="img" aria-label={label}>
@@ -6450,15 +6475,15 @@ function DailyBars({ reports, valueOf, max, tickSteps, label, unit = "", color =
             <g key={x.key}>
               {x.v !== null && (
                 <>
-                  <rect x={cx - bw / 2 + 3} y={Math.min(toY(x.v), base - 1)} width={bw - 6} height={Math.max(1, base - toY(x.v))} rx="2" fill={color} />
+                  <rect x={cx - bw / 2 + 2} y={Math.min(toY(x.v), base - 2)} width={bw - 4} height={Math.max(2, base - toY(x.v))} fill={x === latest ? "#d6421f" : color} />
                   <text
                     data-value
                     x={cx}
                     y={toY(x.v) - 3}
-                    fontSize={String(x.v).length > 3 ? 9 : 11}
-                    fontWeight="bold"
+                    className="font-num"
+                    fontSize={String(x.v).length > 3 ? 13 : 16}
                     textAnchor="middle"
-                    fill="#334155"
+                    fill={x === latest ? "#d6421f" : "#141b30"}
                     stroke="#fff"
                     strokeWidth="2.5"
                     style={{ paintOrder: "stroke" }}
@@ -6888,35 +6913,42 @@ function PlayerDetailPanel({
   return (
     <>
       <div className="space-y-3 sm:space-y-6 print:hidden">
-        <div className="card flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="-mx-4 bg-orange-500 px-4 pb-5 pt-5 text-white sm:mx-0 sm:px-6 lg:rounded-t-2xl">
+          <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <h3 className="heading">{player.name}</h3>
+            <h3 className="text-[26px] font-bold leading-tight">{player.name}</h3>
             {hasProtocol ? (
-            <p className="text-sm text-slate-400">
+            <p className="mt-1 text-sm">
               {protocol?.name ?? "未設定"}{" "}
-              <span className="font-bold text-slate-800">
+              <span className="font-bold">
                 PHASE {player.currentPhase}/{phaseCountOf(protocol)}
               </span>
               ：{phaseInfo?.title}
             </p>
             ) : (
-              <p className="text-sm text-slate-400">怪我なし</p>
+              <p className="mt-1 text-sm">怪我なし</p>
             )}
             {player.injuryDate && (
-              <p className="text-xs text-slate-400 mt-1">
+              <p className="text-xs mt-1">
                 受傷日：{player.injuryDate}（受傷から{daysSince(player.injuryDate)}日経過）
                 {player.reinjuryDate && (
-                  <span className="text-amber-600">
+                  <span>
                     {" "}・ 再受傷日：{player.reinjuryDate}（{daysSince(player.reinjuryDate)}日経過）
                   </span>
                 )}
                 {avg && (
-                  <span className="text-blue-500"> ・ 同じ受傷{avg.sampleSize}人の平均復帰日数：{avg.avgDays}日</span>
+                  <span> ・ 同じ受傷{avg.sampleSize}人の平均復帰日数：{avg.avgDays}日</span>
                 )}
               </p>
             )}
           </div>
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {hasProtocol && (
+            <span className="font-num shrink-0 text-[84px] leading-[0.75]" aria-hidden="true">
+              {player.currentPhase}
+            </span>
+          )}
+          </div>
+          <div className="mt-4 flex flex-wrap items-center gap-2">
             {player.completedAt ? (
               <span className="bg-green-100 text-green-700 text-xs font-bold px-3 py-1.5 rounded-md">
                 完全復帰
@@ -6939,7 +6971,7 @@ function PlayerDetailPanel({
             )}
             <button
               onClick={() => window.print()}
-              className="flex items-center gap-1 text-xs text-slate-700 border border-slate-300 rounded-md px-3 py-2"
+              className="flex items-center gap-1 text-xs text-white border border-white/70 rounded-full px-3.5 py-2"
               title="レポートを印刷 / PDF出力"
             >
               レポート出力
@@ -6947,7 +6979,7 @@ function PlayerDetailPanel({
             {injuredNow && protocol && player.currentPhase >= phaseCountOf(protocol) && (
               <button
                 onClick={onMoveToReturned}
-                className="flex items-center gap-1 text-xs text-green-700 border border-green-300 hover:border-green-400 rounded-md px-3 py-2"
+                className="flex items-center gap-1 text-xs text-white border border-white/70 rounded-full px-3.5 py-2"
               >
                 怪我をしていない人へ移す
               </button>
@@ -6955,20 +6987,20 @@ function PlayerDetailPanel({
             {player.movedToReturnedAt && !player.completedAt && (
               <button
                 onClick={onMoveBackToActive}
-                className="flex items-center gap-1 text-xs text-slate-600 border border-slate-200 rounded-md px-3 py-2"
+                className="flex items-center gap-1 text-xs text-white border border-white/70 rounded-full px-3.5 py-2"
               >
                 怪我人に戻す
               </button>
             )}
             <button
               onClick={onResetPin}
-              className="flex items-center gap-1 text-xs text-slate-600 border border-slate-200 rounded-md px-3 py-2"
+              className="flex items-center gap-1 text-xs text-white border border-white/70 rounded-full px-3.5 py-2"
             >
               暗証番号を再設定
             </button>
             <button
               onClick={onDelete}
-              className="flex items-center gap-1 text-xs text-slate-400 hover:text-red-500 border border-slate-200 hover:border-red-300 rounded-md px-3 py-2"
+              className="flex items-center gap-1 text-xs text-white border border-white/70 rounded-full px-3.5 py-2"
               title="選手をデータベースから完全に削除する"
             >
               削除
@@ -7268,7 +7300,7 @@ function SimpleTrendChart({ reports, limit = 14 }) {
   const width = 340;
   const left = rows.length ? 66 : 26;
   const right = 16;
-  const top = 20;
+  const top = 28;
   const plotH = 150;
   const base = top + plotH;
   const rowH = 17;
@@ -7335,11 +7367,11 @@ function SimpleTrendChart({ reports, limit = 14 }) {
           const d = pts.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x} ${p.y}`).join(" ");
           return (
             <g key={s.key}>
-              <path d={d} fill="none" stroke={s.color} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+              <path d={d} fill="none" stroke={s.color} strokeWidth="3.5" strokeLinejoin="round" strokeLinecap="round" />
               {pts
                 .filter((p) => showDots || p.i === sel)
                 .map((p) => (
-                  <circle key={p.i} cx={p.x} cy={p.y} r="3" fill={!showAll && p.i === sel ? s.color : "#fff"} stroke={s.color} strokeWidth="2" />
+                  <circle key={p.i} cx={p.x} cy={p.y} r={p.i === lastIdx ? 6 : 3.5} fill={p.i === lastIdx || (!showAll && p.i === sel) ? s.color : "#fff"} stroke={p.i === lastIdx ? "#fff" : s.color} strokeWidth="2" />
                 ))}
               {showAll &&
                 active.length === 1 &&
@@ -7348,11 +7380,11 @@ function SimpleTrendChart({ reports, limit = 14 }) {
                     key={`v${p.i}`}
                     data-value
                     x={p.x}
-                    y={p.y - 7}
+                    y={p.y - 9}
                     textAnchor="middle"
-                    fontSize="11"
-                    fontWeight="bold"
-                    fill="#334155"
+                    className="font-num"
+                    fontSize={p.i === lastIdx ? 24 : 16}
+                    fill={p.i === lastIdx ? s.color : "#141b30"}
                     stroke="#fff"
                     strokeWidth="3"
                     style={{ paintOrder: "stroke" }}
@@ -7561,7 +7593,7 @@ function TodayCard({ player, onReport, onMenu, onGate }) {
                 {!d.report ? (
                   <span className="h-[3px] w-3 bg-slate-300" />
                 ) : showPain && v !== null && v !== undefined ? (
-                  <span className="font-num text-[38px] leading-none">{v}</span>
+                  <span className={`font-num leading-none ${d.today ? "text-[52px] text-orange-500" : "text-[38px]"}`}>{v}</span>
                 ) : (
                   <span className="h-4 w-4 rounded-full bg-slate-900" />
                 )}
@@ -7573,7 +7605,10 @@ function TodayCard({ player, onReport, onMenu, onGate }) {
       </div>
       <p className="mt-1 text-xs text-slate-400">{showPain ? "日報に書いた患部の痛み（0〜10）" : "記録した日"}</p>
       {done ? (
-        <p className="mt-4 text-base font-bold text-green-600">今日の日報は送信済み</p>
+        <div className="mt-5 flex items-center gap-4">
+          <SentStamp size={76} />
+          <p className="text-base font-bold text-green-600">今日の日報は送信済み</p>
+        </div>
       ) : (
         <button onClick={onReport} className="btn-main bg-blue-600 mt-5">
           今日の日報を送る
@@ -7631,6 +7666,19 @@ function weekStats(reports, logs, { from, to }) {
     })(),
     badDays: rs.some((r) => r.condition) ? new Set(rs.filter((r) => r.condition === "bad").map((r) => r.date)).size : null,
   };
+}
+// 「7.8時間」のような値を、数字だけ大きくして出す
+function NumUnit({ value, size = 28 }) {
+  const m = String(value).match(/^([\d.]+)(.*)$/);
+  if (!m) return <span>{value}</span>;
+  return (
+    <span className="whitespace-nowrap">
+      <span className="font-num leading-none text-slate-900" style={{ fontSize: size }}>
+        {m[1]}
+      </span>
+      <span className="ml-0.5">{m[2]}</span>
+    </span>
+  );
 }
 function WeeklyReview({ player }) {
   const [logs, setLogs] = useState([]);
@@ -7690,8 +7738,10 @@ function WeeklyReview({ player }) {
         <tbody className="divide-y divide-slate-100">
           {rows.map((r) => (
             <tr key={r.label}>
-              <td className="py-1.5 text-slate-600">{r.label}</td>
-              <td className="py-1.5 text-right font-bold text-slate-800">{r.c}</td>
+              <td className="py-2 text-slate-600">{r.label}</td>
+              <td className="py-2 text-right text-xs text-slate-600">
+                <NumUnit value={r.c} />
+              </td>
               <td className="py-1.5 text-right text-slate-500">{r.p}</td>
             </tr>
           ))}
@@ -7796,14 +7846,14 @@ function MeetingReminder({ player, slots, viewer, hasOpenSlots, onGoBooking, onG
       {viewer === "self" && (
         <div className="flex gap-2 mt-3">
           {hasOpenSlots && (
-            <button onClick={onGoBooking} className="flex-1 py-2.5 rounded-lg bg-blue-600 text-white text-sm font-bold">
+            <button onClick={onGoBooking} className="min-h-[48px] flex-1 rounded-full bg-blue-600 text-white text-sm font-bold">
               面談の枠を選ぶ
             </button>
           )}
           <button
             onClick={onGoRequest}
-            className={`flex-1 py-2.5 rounded-lg text-sm font-bold ${
-              hasOpenSlots ? "border border-slate-300 text-slate-700 bg-white" : "bg-blue-600 text-white"
+            className={`min-h-[48px] flex-1 rounded-full text-sm font-bold ${
+              hasOpenSlots ? "border-2 border-slate-900 text-slate-900" : "bg-blue-600 text-white"
             }`}
           >
             面談を申し込む
@@ -9120,7 +9170,7 @@ function GuideCard({ n, title, tab, onGo, goLabel, children, art }) {
     <div className="card-flush">
       <div className="px-4 sm:px-5 py-5">
         <p className="heading" data-testid="guide-title">
-          {n}. {title}
+          <span className="font-num mr-1.5 text-[40px] leading-none text-orange-500">{n}.</span> {title}
         </p>
         <div className="text-sm text-slate-600 leading-relaxed mt-2 space-y-1">{children}</div>
         <div className="mt-4 rounded-lg bg-slate-50 px-4 py-3">{art}</div>
@@ -10177,9 +10227,10 @@ function DailyRecordForm({ orgId, player, protocol, mode = "self", onSaved, onSo
       {submitted && (
         <div className="mt-4 pt-4 border-t border-slate-200">
           {submitted.done ? (
-            <p className="text-sm font-bold text-green-700 flex items-center gap-1.5" data-testid="daily-sent">
-              <CheckCircle2 size={16} /> {isSelf ? "送信しました" : "記録しました"}
-            </p>
+            <div className="flex items-center gap-4" data-testid="daily-sent">
+              <SentStamp label={isSelf ? "送信済み" : "記録済み"} />
+              <p className="text-lg font-bold text-green-700">{isSelf ? "送信しました" : "記録しました"}</p>
+            </div>
           ) : (
             <CriteriaResult report={submitted} />
           )}
@@ -10339,6 +10390,7 @@ function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, 
   };
 
   // 本人が確認してフェーズを進める（自動では進めない）
+  const [moved, setMoved] = useState(null); // PHASE が進んだ直後だけ { from, to }
   const advanceOwnPhase = async (role, nm) => {
     const nextPhase = Math.min(phaseCountOf(protocol), player.currentPhase + 1);
     const nextCount = protocol?.phases[nextPhase - 1]?.conditions.length ?? 0;
@@ -10367,6 +10419,7 @@ function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, 
         confirmed_at: now,
       });
       setMyPlayer((prev) => ({ ...prev, currentPhase: nextPhase, checklist: Array(nextCount).fill(false) }));
+      setMoved({ from: player.currentPhase, to: nextPhase });
     } catch (err) {
       setError(errText(err));
     }
@@ -10461,6 +10514,16 @@ function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, 
             onGoRequest={() => changeTab("chat")}
           />
 
+          {moved && (
+            <PhaseMoved
+              {...moved}
+              protocol={protocol}
+              onClose={() => {
+                setMoved(null);
+                setTimeout(() => document.getElementById("gate-panel")?.scrollIntoView({ block: "start" }), 50);
+              }}
+            />
+          )}
           <div id="gate-panel" className="scroll-mt-24">
             <GatePanel
               orgId={orgId}
@@ -12481,7 +12544,7 @@ function ReportThread({ player, viewer, focusReportId = null, focusAt = null }) 
   return (
     <div className={staff ? "mt-3" : "card"}>
       <div className="flex items-center justify-between gap-2 mb-2">
-        <p className={`font-bold text-slate-700 flex items-center gap-1.5 ${staff ? "text-sm" : "text-base"}`}>
+        <p className={"heading"}>
           {staff ? "練習日誌とコメント" : "これまでの日報"}
         </p>
       </div>
@@ -13518,6 +13581,30 @@ function activeContinueRule(protocol, currentPhase) {
 // ロードマップの下に出す2本目の線：PHASE 4 から最後まで続くことを絵で見せる
 // PHASE の進み具合。終わった PHASE は青、いまの PHASE だけオレンジ、これからは灰色（PHASE ごとに色を変えない）
 // 選手の画面の一番上の帯。ホームでは、復帰までの1周（トラック）を開いて見せる
+// PHASE が進んだ直後に、トラックを次の場所まで走らせて見せる
+function PhaseMoved({ from, to, protocol, onClose }) {
+  const count = phaseCountOf(protocol);
+  const [shown, setShown] = useState(from);
+  useEffect(() => {
+    const t = setTimeout(() => setShown(to), 900);
+    return () => clearTimeout(t);
+  }, [to]);
+  return (
+    <div className="safe-top safe-bottom fixed inset-0 z-50 overflow-y-auto bg-orange-500 text-white" role="dialog" aria-modal="true" aria-label={`PHASE ${to} に進みました`} data-testid="phase-moved">
+      <div className="mx-auto flex min-h-full max-w-md flex-col justify-center px-4 pb-6">
+        <TrackLap current={to} from={from} count={count}>
+          <span className="font-num text-[132px] leading-[0.78]">{shown}</span>
+        </TrackLap>
+        <p className="mt-8 text-[30px] font-bold leading-snug">PHASE {to} に進みました</p>
+        <p className="mt-1 text-lg">{protocol?.phases[to - 1]?.title}</p>
+        <button autoFocus onClick={onClose} className="mt-10 min-h-[58px] w-full rounded-full bg-white text-[17px] font-bold text-slate-900">
+          PHASE {to} の条件を見る
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function PlayerBand({ player, protocol, phaseInfo, open }) {
   const count = protocol ? phaseCountOf(protocol) : 0;
   const rule = protocol?.continueRule;

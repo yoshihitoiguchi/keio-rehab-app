@@ -463,6 +463,37 @@ try {
     ok(await noOverflow(p) && p.errs.length === 0, "横にはみ出さない・例外なし " + p.errs.join("|"));
   });
 
+  await step("PHASE が進んだときの画面と、指導者のトラック（v15.69）", async () => {
+    const st = makeState({ phase: 2, injuryDaysAgo: 3, checks: [0, 1].map((i) => (
+      { id: i + 1, player_id: "p-1", phase_number: 2, item_index: i, checker_role: "self", result: true, created_at: iso(now) }
+    )) });
+    const p = await newPage(st);
+    await playerLogin(p);
+    await clickText(p, "次のPHASEへ進む", "#gate-panel button"); await sleep(1800);
+    const moved = await p.$eval('[data-testid="phase-moved"]', (n) => n.innerText).catch(() => "");
+    ok(moved.includes("PHASE 3 に進みました") && moved.includes("段階3の名前"), "進んだ直後に、次の PHASE と名前を全画面で見せる");
+    await clickText(p, "PHASE 3 の条件を見る"); await sleep(400);
+    ok(!(await p.$('[data-testid="phase-moved"]')) && (await text(p)).includes("PHASE 4 に進む条件：GATE"), "ボタンで閉じて、次の条件が出る");
+    ok(p.errs.length === 0, "例外なし " + p.errs.join("|"));
+
+    const st2 = makeState({ phase: 3, injuryDaysAgo: 3 });
+    const base = st2.player();
+    st2.extraPlayers = [["佐藤 健", 3], ["鈴木 蓮", 3], ["長宗我部 元親", 1], ["高橋 翼", 5], ["田中 一", 6], ["伊藤 涼", 8], ["渡辺 大", 10], ["中村 光", 10]].map(([name, phase], i) => (
+      { ...base, id: "p-" + (i + 2), name, current_phase: phase, booked_slot_id: null, messages: [], reports: [] }
+    ));
+    const c = await newPage(st2);
+    await coachLogin(c);
+    const lap = await c.$eval('[data-testid="team-lap"]', (n) => n.innerText);
+    ok(/怪我人\s*9\s*名/.test(lap) && lap.includes("長宗我部") && lap.includes("+2") && lap.includes("+1"), "トラックに選手の札が並び、同じ場所の選手はまとまる " + lap.replace(/\n/g, " "));
+    await c.$eval('[data-testid="team-lap"]', (n) => n.scrollIntoView({ block: "center" })); await sleep(200);
+    await c.evaluate(() => [...document.querySelectorAll('[data-testid="team-lap"] button')].find((b) => b.innerText.includes("+2")).click()); await sleep(200);
+    ok((await c.$eval('[data-testid="team-lap"]', (n) => n.innerText)).includes("鈴木 蓮"), "まとまった札を押すと、中央に全員の名前が出る");
+    if (process.env.SHOT_DIR) await c.screenshot({ path: process.env.SHOT_DIR + "/team-lap.png" });
+    await clickText(c, "鈴木 蓮", '[data-testid="team-lap"] button'); await sleep(700);
+    ok((await c.$$eval("h3", (hs) => hs.map((h) => h.innerText))).includes("鈴木 蓮"), "名前を押すと、その選手の詳細が開く");
+    ok((await noOverflow(c)) && c.errs.length === 0, "横にはみ出さない・例外なし " + c.errs.join("|"));
+  });
+
   await step("選手：PHASE 2 では案内を出さない", async () => {
     const p = await newPage(makeState({ phase: 2, injuryDaysAgo: 3 }));
     await playerLogin(p);
