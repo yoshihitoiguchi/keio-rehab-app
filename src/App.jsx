@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from "react";
-import { SentStamp, TeamLap,
+import { SentStamp,
   TrackLap, TrackCorner, Wordmark, MoodFace,
   TrackIcon, BarbellIcon, NoteIcon, TalkIcon, WhistleIcon, MoreIcon, BibIcon, StepsIcon, DateIcon, PlateIcon,
 } from "./brand.jsx";
@@ -357,7 +357,7 @@ function errText(err) {
 
 // 画面右上に表示するビルド識別子。
 // デプロイが反映されているかを一目で確認するためのもの。
-const APP_BUILD = "v15.70";
+const APP_BUILD = "v15.71";
 // 種目の動画の「共通の動画」を書き換えられる組織（v51。ほかの組織の指導者が登録した動画は、その組織にだけ出る）。
 // 新しい組織のひな形でもあるので、管理者画面から削除できない（v61）
 const VIDEO_MASTER_ORG = "keiotf";
@@ -6109,15 +6109,6 @@ function PlayerManagement({ orgId, masterProtocols, coachPlayers, setCoachPlayer
     );
   };
 
-  // 選手を選ぶ。スマホ（1列表示）では、詳細まで画面を送る
-  const openPlayer = (id) => {
-    setSelectedId(id);
-    setFocus(null);
-    if (window.matchMedia("(max-width: 1023px)").matches) {
-      setTimeout(() => detailRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
-    }
-  };
-
   const openUnreplied = (playerId, reportId) => {
     setListView("injured");
     setSelectedId(playerId);
@@ -6175,32 +6166,16 @@ function PlayerManagement({ orgId, masterProtocols, coachPlayers, setCoachPlayer
             怪我をしていない人 ({healthyPlayers.length})
           </button>
         </div>
-        {listView === "injured" && visiblePlayers.length > 0 ? (
-          <div className="bg-orange-500 px-2 py-4">
-            <TeamLap
-              members={visiblePlayers.map((p) => ({ id: p.id, name: p.name, phase: p.currentPhase, count: phaseCountOf(protocolOf(p)) }))}
-              onSelect={openPlayer}
-            >
-              <p className="text-sm font-bold">
-                怪我人 <span className="font-num text-[64px] leading-[0.85]">{visiblePlayers.length}</span>名
-                <span className="mt-2 block font-normal">
-                  今日の日報 {visiblePlayers.filter((p) => reportedToday(p)).length}/{visiblePlayers.length}
-                </span>
-              </p>
-            </TeamLap>
-          </div>
-        ) : (
-          <div className="px-4 pt-5 pb-2">
-            <p className="heading">
-              {listView === "injured" ? "怪我人" : "復帰者を含む"} {visiblePlayers.length}名
-              {visiblePlayers.length > 0 && (
-                <span className="text-sm text-slate-500 ml-2">
-                  今日の日報 {visiblePlayers.filter((p) => reportedToday(p)).length}/{visiblePlayers.length}
-                </span>
-              )}
-            </p>
-          </div>
-        )}
+        <div className="px-4 pt-5 pb-2">
+          <p className="heading">
+            {listView === "injured" ? "怪我人" : "復帰者を含む"} {visiblePlayers.length}名
+            {visiblePlayers.length > 0 && (
+              <span className="text-sm text-slate-500 ml-2">
+                今日の日報 {visiblePlayers.filter((p) => reportedToday(p)).length}/{visiblePlayers.length}
+              </span>
+            )}
+          </p>
+        </div>
         {listView === "healthy" && visiblePlayers.length > 0 && (
           <div className="px-4 py-2 border-b border-slate-200 flex flex-wrap gap-1.5" data-testid="healthy-filters">
             {[
