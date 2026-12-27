@@ -10,6 +10,7 @@
     "check:prod": "node scripts/check-production.mjs",
     "test:db": "node tests/db/phases.test.mjs",
     "test:ui": "node tests/ui/mock.test.mjs",
+    "guide:shots": "mkdir -p src/guide && LANGUAGE=ja GUIDE_DIR=src/guide STEP=使い方の写真 node tests/ui/mock.test.mjs",
     "test:api": "node tests/api/push.test.mjs"
   },
   "dependencies": {
