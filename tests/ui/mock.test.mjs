@@ -2406,9 +2406,18 @@ try {
     await crop(p, "support", "text:補助トレーニング（", "text:PHASE 3 導入・", { bottom: 52 });
     await tab(p, "練習日誌");
     await crop(p, "sos", '[data-testid="sos-button"]', '[data-testid="sos-button"]');
-    await crop(p, "diary", '[data-testid="daily-record-form"]', '[aria-label="気分 1"]');
-    await tab(p, "連絡・面談");
-    await crop(p, "chat", "text:フォームを見てください", "text:確認しました！");
+    await p.evaluate(() => {
+      const el = document.querySelector("#diary-text");
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(el, "ジョグ20分、スクワット5回×3セット\n接地は先週より軽く感じた。");
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      document.activeElement?.blur();
+    });
+    await sleep(300);
+    await p.addStyleTag({ content: ".sticky{position:static!important}" });
+    await crop(p, "diary", "text:今日の練習日誌", '[aria-label="気分 1"]');
+    await clickText(p, "連絡", '[data-testid="diary-switch"] button'); await sleep(600);
+    await crop(p, "chat", '[data-testid="diary-switch"]', "text:確認しました！");
+    await tab(p, "面談");
     await crop(p, "meeting", "text:面談を申し込む", "button.w-full.border-slate-300");
     await tab(p, "その他");
     await crop(p, "injury", "text:受傷日", "text:日経過しています", { bottom: 4 });

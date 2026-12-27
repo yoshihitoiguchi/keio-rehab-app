@@ -357,7 +357,7 @@ function errText(err) {
 
 // 画面右上に表示するビルド識別子。
 // デプロイが反映されているかを一目で確認するためのもの。
-const APP_BUILD = "v15.76";
+const APP_BUILD = "v15.77";
 // 種目の動画の「共通の動画」を書き換えられる組織（v51。ほかの組織の指導者が登録した動画は、その組織にだけ出る）。
 // 新しい組織のひな形でもあるので、管理者画面から削除できない（v61）
 const VIDEO_MASTER_ORG = "keiotf";
@@ -9195,7 +9195,7 @@ function UsageGuideTab({ protocol, onReachEnd }) {
       )}
 
       <GuideCard n={++no} title="指導者と連絡をとる" tab="report" shot="chat" alt="指導者とのチャット">
-        <p>「練習日誌」タブの上の「連絡」で、メッセージや写真・動画を送れます。指導者から返信があると、タブに赤い数字が付きます。</p>
+        <p>「練習日誌」タブの上の「連絡」で、指導者とメッセージをやりとりできます。写真・動画は「日誌」に付けます。指導者から返信があると、タブに赤い数字が付きます。</p>
       </GuideCard>
 
       <GuideCard n={++no} title="面談の申し込み・予約" tab="chat" shot="meeting" alt="面談を申し込むボタン">
