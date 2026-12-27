@@ -357,7 +357,7 @@ function errText(err) {
 
 // 画面右上に表示するビルド識別子。
 // デプロイが反映されているかを一目で確認するためのもの。
-const APP_BUILD = "v15.81";
+const APP_BUILD = "v15.82";
 // 種目の動画の「共通の動画」を書き換えられる組織（v51。ほかの組織の指導者が登録した動画は、その組織にだけ出る）。
 // 新しい組織のひな形でもあるので、管理者画面から削除できない（v61）
 const VIDEO_MASTER_ORG = "keiotf";
@@ -9175,15 +9175,23 @@ function UsageGuideTab({ protocol, onReachEnd }) {
   const rule = protocol?.continueRule ?? null;
   return (
     <>
-      <GuideSection title="練習日誌を記録する" tab="report" foot="書けなかった日は、上の日付を選べばあとから書けます。">
+      <GuideSection title="練習日誌を記録する" tab="report" foot="書きかけでアプリを閉じても、続きから書けます。書けなかった日は、上の日付を選べばあとから書けます。">
         <GuideShot
           name="diary"
           alt="練習日誌の画面"
           notes={[
-            "今日のメニューと、気づいたことを書きます。疲労・睡眠・気分は、選ぶだけです。",
+            "「今日のメニューと気づき」に、やった練習と感じたことを書きます。",
+            "続けて、疲労・睡眠・気分・痛みなどを選んで記録します。",
             "見てほしい動きは、写真か動画を付けます。",
-            "すぐに連絡がほしいときは、SOS を押すと指導者に通知が届きます。",
           ]}
+        />
+      </GuideSection>
+
+      <GuideSection title="困ったときは SOS" tab="report">
+        <GuideShot
+          name="sos"
+          alt="練習日誌の SOS ボタン"
+          notes={["強い不安や痛みがあるときは、練習日誌の上の SOS を押します。すぐに指導者に伝わります。"]}
         />
       </GuideSection>
 
@@ -9199,9 +9207,9 @@ function UsageGuideTab({ protocol, onReachEnd }) {
       {protocol && (
         <>
           <GuideSection
-            title="PHASE は、いまいる場所"
+            title="PHASE は、復帰までの段階"
             tab="home"
-            lead={`復帰までを1周として、PHASE 1 から PHASE ${phaseCountOf(protocol)} に分けています。大きな数字が、いまの PHASE です。`}
+            lead={`復帰までの道のりを、PHASE 1 から PHASE ${phaseCountOf(protocol)} に分けています。ホームのトラックの大きな数字が、いまいる PHASE です。`}
           >
             <GuideShot name="phase" alt="ホームのトラック。いまの PHASE が大きな数字で出る" bleed />
           </GuideSection>
@@ -9210,7 +9218,7 @@ function UsageGuideTab({ protocol, onReachEnd }) {
             <GuideShot
               name="gate"
               alt="GATE の条件の画面"
-              notes={["条件ができるようになったら「できた」を押します。全部そろうと、次の PHASE へ進めます。"]}
+              notes={["ホームに並ぶ条件が GATE です。できるようになったら「できた」を押します。", "全部そろったら「確認して次のPHASEへ進む」を押します。"]}
             />
           </GuideSection>
 
@@ -9218,7 +9226,11 @@ function UsageGuideTab({ protocol, onReachEnd }) {
             <GuideShot
               name="support"
               alt="補助トレーニングの種目の画面"
-              notes={["「動きを見る」で、やり方を動画で確かめます。終わったら「やった」を押します。", "緑の線は、いまの負荷の段階です。"]}
+              notes={[
+                "「動きを見る」で、やり方を動画で確かめます。終わったら「やった」を押します。",
+                "いまの PHASE の種目と、これまでの PHASE でやってきた種目が並びます。緑の線は、いまの負荷の段階です。",
+                "体重や基準タイムを入れると、「+10%BW」「@82%」などが実際の重さ・タイムに換算されます。",
+              ]}
             />
           </GuideSection>
         </>
@@ -9228,6 +9240,7 @@ function UsageGuideTab({ protocol, onReachEnd }) {
         <section className="card">
           <h3 className="heading" data-testid="guide-rule">{rule.title}</h3>
           <p className="mt-2 text-[15px] leading-7 text-slate-900">{rule.text}</p>
+          <p className="mt-2 text-[15px] leading-7 text-slate-900">PHASE {rule.fromPhase} 以降、「補助トレ」の一番上にいつも表示されます。</p>
         </section>
       )}
 
@@ -9235,7 +9248,7 @@ function UsageGuideTab({ protocol, onReachEnd }) {
         <h3 className="heading">ほかにできること</h3>
         <dl className="mt-3 divide-y divide-slate-200">
           {[
-            ["chat", "面談を申し込む", "公開中の枠があれば、その場で予約できます。"],
+            ["chat", "面談を申し込む", "話を聞いてほしいときに。指導者に通知が届きます。公開中の枠があれば、その場で予約できます。"],
             ["more", "通知を受け取る", "返信や面談の決定が、スマホに届きます。内容は表示されません。"],
             ["more", "受傷日を登録する", "同じ受傷の先輩が最後の PHASE に入るまでの平均期間が出ます。"],
           ].map(([key, name, text]) => {
