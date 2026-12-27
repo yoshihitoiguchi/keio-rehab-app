@@ -357,7 +357,7 @@ function errText(err) {
 
 // 画面右上に表示するビルド識別子。
 // デプロイが反映されているかを一目で確認するためのもの。
-const APP_BUILD = "v15.69";
+const APP_BUILD = "v15.70";
 // 種目の動画の「共通の動画」を書き換えられる組織（v51。ほかの組織の指導者が登録した動画は、その組織にだけ出る）。
 // 新しい組織のひな形でもあるので、管理者画面から削除できない（v61）
 const VIDEO_MASTER_ORG = "keiotf";
@@ -1756,13 +1756,17 @@ function RehabApp() {
     );
   }
 
+  // 選手・指導者としてログインしたあとは、画面の上に切り替えのボタンを出さない（「その他」の一番下に置く）
+  const signedIn = mode === "coach" || (mode === "player" && Boolean(myPlayer));
+
   return (
+    <ShellContext.Provider value={{ orgName: org.name, asAdmin: Boolean(org.asAdmin), switchMode: handleSwitchMode, leaveOrg: () => handleSwitchOrg() }}>
     <ConditionSettingsContext.Provider value={{ ...conditionSettings, reload: () => loadConditionSettings(org.id), setRow: setConditionRow }}>
     <TeamKindContext.Provider value={teamKind}>
     <div className="min-h-screen bg-white flex flex-col print:bg-white print:block">
       <header className="bg-orange-500 text-white sticky top-0 z-20 print:hidden safe-top safe-x">
         <div className="max-w-6xl lg:max-w-none mx-auto flex items-center justify-between gap-2 px-4 lg:px-6 pb-3">
-          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+          <div className="flex min-h-[36px] items-center gap-1.5 sm:gap-2 min-w-0">
             <Wordmark className="text-[26px] leading-none" />
             <span className="hidden sm:flex items-center gap-1 ml-2 text-sm text-white border-l border-white pl-3">
               <Building2 size={12} /> {org.name}
@@ -1783,7 +1787,7 @@ function RehabApp() {
               >
                 組織の一覧に戻る
               </button>
-            ) : (
+            ) : signedIn ? null : (
               <>
                 <div className="flex">
                   <button
@@ -1835,7 +1839,7 @@ function RehabApp() {
         )}
 
         {!loading && mode === "coach-login" && (
-          <StaffLogin orgId={org.id} onAuthed={handleCoachAuthed} onCancel={() => setMode("player")} />
+          <StaffLogin orgId={org.id} onAuthed={handleCoachAuthed} />
         )}
 
         {!loading && mode === "coach-restoring" && (
@@ -1891,6 +1895,28 @@ function RehabApp() {
     </div>
     </TeamKindContext.Provider>
     </ConditionSettingsContext.Provider>
+    </ShellContext.Provider>
+  );
+}
+
+// 「その他」の一番下：選手と指導者の画面の切り替えと、チームからのログアウト（v15.70。以前は全画面の上に出していた）
+const ShellContext = React.createContext(null);
+function SwitchLinks({ from }) {
+  const shell = React.useContext(ShellContext);
+  if (!shell || shell.asAdmin) return null;
+  const cls = "min-h-[44px] text-[13px] text-slate-600 underline underline-offset-4";
+  const leave = async () => {
+    if (await askConfirm("チームからログアウトしますか", { body: `${shell.orgName} の組織IDとパスワードを、もう一度入れることになります。`, okLabel: "ログアウト" })) shell.leaveOrg();
+  };
+  return (
+    <div className="flex flex-wrap justify-center gap-x-6">
+      <button onClick={() => shell.switchMode(from === "coach" ? "player" : "coach")} className={cls}>
+        {from === "coach" ? "選手の画面へ" : "指導者の画面へ"}
+      </button>
+      <button onClick={leave} className={cls}>
+        別のチームに切り替える
+      </button>
+    </div>
   );
 }
 
@@ -3553,7 +3579,7 @@ function LoginSubmit({ busy, onClick, children }) {
   );
 }
 
-function StaffLogin({ orgId, onAuthed, onCancel }) {
+function StaffLogin({ orgId, onAuthed }) {
   // これまで共通のパスワードで使っていた端末（立場を覚えている）では、登録の画面から始める
   const [screen, setScreen] = useState(staffRoleValue ? "register" : "login"); // 'login' | 'register'
   const [name, setName] = useState("");
@@ -3704,9 +3730,6 @@ function StaffLogin({ orgId, onAuthed, onCancel }) {
         </LoginSubmit>
         <button onClick={() => change(isRegister ? "login" : "register")} className="w-full mt-3 min-h-[44px] text-sm text-blue-700 underline">
           {isRegister ? "登録済みの方はこちら" : "はじめて使う方・パスワードを忘れた方"}
-        </button>
-        <button onClick={onCancel} className="w-full min-h-[44px] text-sm text-slate-500 underline">
-          選手の画面に戻る
         </button>
       </div>
     </div>
@@ -4067,12 +4090,14 @@ function ChatPanel({ messages, myRole, title, onSend, roleOptions, hideHeader, p
           />
         </div>
       )}
+      {myRole === "player" && (
       <button
         onClick={() => setShowExtra((v) => !v)}
         className="py-2 text-[13px] text-slate-600 underline underline-offset-4"
       >
         {showExtra ? "詳細入力を閉じる" : "痛みの種類・動画リンクを付ける"}
       </button>
+      )}
       </div>
     </div>
   );
@@ -4211,6 +4236,7 @@ function CoachDashboard({
           <CoachSettings orgId={orgId} />
           {/* 免責文は「その他」の一番下に、常に同じ文面で出す */}
           <div className="space-y-3 sm:space-y-6 lg:col-span-2">
+            <SwitchLinks from="coach" />
             <StandingNotice />
             <p className="text-center text-xs text-slate-400">{APP_BUILD}</p>
           </div>
@@ -4374,6 +4400,7 @@ function ConditionSettingsCard({ orgId }) {
 }
 
 function CoachSettings({ orgId }) {
+  const [open, setOpen] = useState(false);
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -4417,9 +4444,12 @@ function CoachSettings({ orgId }) {
 
   return (
     <div className="card">
-      <h3 className="heading mb-4">
+      <button onClick={() => setOpen((v) => !v)} aria-expanded={open} className="heading flex w-full items-center justify-between text-left">
         チームの指導者パスワードの変更
-      </h3>
+        {open ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+      </button>
+      {open && (
+      <div className="mt-4">
       <p className="text-xs text-slate-500 mb-3">変更すると、自分以外の指導者は登録し直しになります。</p>
       <label className="text-xs text-slate-500">現在のパスワード</label>
       <input
@@ -4452,6 +4482,8 @@ function CoachSettings({ orgId }) {
         {saving && <Loader2 size={14} className="animate-spin" />}
         {saving ? "変更中..." : "パスワードを変更する"}
       </button>
+      </div>
+      )}
     </div>
   );
 }
@@ -4545,6 +4577,7 @@ function MeetingUrlSetting({ orgId }) {
           {savedUrl ? "保存しました。これから予約される面談に自動で付きます。" : "登録を消しました。"}
         </p>
       )}
+      {(!loading && (saving || url.trim() !== savedUrl)) && (
       <button
         onClick={save}
         disabled={saving || loading || url.trim() === savedUrl}
@@ -4552,6 +4585,7 @@ function MeetingUrlSetting({ orgId }) {
       >
         {saving ? "保存中..." : "保存する"}
       </button>
+      )}
       <p className="text-xs text-slate-400 mt-2 leading-relaxed">
         予約済みの面談には反映されません。Zoom は待機室をオンにしておくと安心です。
       </p>
@@ -5491,17 +5525,7 @@ function ProtocolCard({ protocol, onDelete, onSaveVideo, onSaveScheme, onSaveCon
       <div className="flex items-start justify-between">
         <div>
           <p className="font-bold text-slate-800">{protocol.name}</p>
-          <p className="text-xs text-slate-400">全体復帰までの期間: 約{protocol.totalWeeks}週間</p>
-          <div className="flex items-center gap-1.5 mt-1">
-            <span className="text-[11px] font-bold px-1.5 py-0.5 rounded-sm bg-slate-100 text-slate-600">
-              全 {protocol.phaseCount} 段階
-            </span>
-            {(protocol.classificationScheme === "hamstring" || protocol.classificationScheme === "jiss") && (
-              <span className="text-[11px] font-bold px-1.5 py-0.5 rounded-sm bg-blue-100 text-blue-700">
-                分類分岐あり
-              </span>
-            )}
-          </div>
+          <p className="text-[13px] text-slate-600">全 {protocol.phaseCount} 段階、全体復帰まで約{protocol.totalWeeks}週間</p>
         </div>
         <div className="flex items-center gap-1 shrink-0">
           {!editing && (
@@ -5512,14 +5536,6 @@ function ProtocolCard({ protocol, onDelete, onSaveVideo, onSaveScheme, onSaveCon
               編集
             </button>
           )}
-          <button
-            onClick={() => onDelete(protocol.id, protocol.name)}
-            className="text-slate-400 hover:text-red-500 p-2.5"
-            title="このプロトコルを削除"
-            aria-label="このプロトコルを削除"
-          >
-            <Trash2 size={16} />
-          </button>
         </div>
       </div>
       {editing && (
@@ -5581,7 +5597,7 @@ function ProtocolCard({ protocol, onDelete, onSaveVideo, onSaveScheme, onSaveCon
           onClick={() => setShowPhases((v) => !v)}
           className="mt-3 w-full flex items-center justify-between px-3 py-2.5 rounded-lg bg-slate-50 text-sm text-slate-600"
         >
-          PHASE と条件
+          PHASE と設定
           {showPhases ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
         </button>
       )}
@@ -5599,6 +5615,8 @@ function ProtocolCard({ protocol, onDelete, onSaveVideo, onSaveScheme, onSaveCon
           </div>
         ))}
       </div>
+      {showPhases && !editing && (
+      <>
       <FaqEditor protocol={protocol} onSave={onSaveFaq} />
       <div className="mt-3 pt-3 border-t border-slate-100">
         <label className="text-xs text-slate-500">分類の分岐</label>
@@ -5624,6 +5642,7 @@ function ProtocolCard({ protocol, onDelete, onSaveVideo, onSaveScheme, onSaveCon
             placeholder="https://www.youtube.com/watch?v=..."
             className="flex-1 border border-slate-300 rounded-lg px-2 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
+      {(savingVideo || videoUrl !== (protocol.videoUrl || "")) && (
           <button
             onClick={handleSave}
             disabled={savingVideo}
@@ -5631,8 +5650,17 @@ function ProtocolCard({ protocol, onDelete, onSaveVideo, onSaveScheme, onSaveCon
           >
             保存
           </button>
+      )}
         </div>
       </div>
+      <button
+        onClick={() => onDelete(protocol.id, protocol.name)}
+        className="mt-3 min-h-[44px] text-[13px] text-red-600 underline underline-offset-4"
+      >
+        このプロトコルを削除
+      </button>
+      </>
+      )}
     </div>
   );
 }
@@ -6566,14 +6594,14 @@ const TREND_CHIPS = [
   { key: "condition", label: "体調" },
 ];
 
-function ConditionTrends({ reports }) {
+function ConditionTrends({ reports, hidePain = false }) {
   const has = (k) => (reports || []).some((r) => r[k] !== null && r[k] !== undefined);
   const anyLoad = (reports || []).some((r) => sessionLoadOf(r) !== null);
   const avail = {
     sleep: has("sleepHours"),
     load: anyLoad,
     practice: has("practiceMinutes"),
-    pain: (reports || []).length > 0,
+    pain: !hidePain && (reports || []).length > 0, // 怪我人は、痛みのグラフが別にある
     condition: has("condition"),
   };
   const [shown, setShown] = useState({ sleep: true, load: true, condition: true });
@@ -6675,7 +6703,7 @@ function ConditionLatestCard({ player, setCoachPlayers, protocol, orgId }) {
           痛みの部位：{sites.map(([site, n]) => `${siteLabel(site)} ${n}`).join("・")}
         </p>
       )}
-      <ConditionTrends reports={player.reports} />
+      <ConditionTrends reports={player.reports} hidePain={Boolean(protocol)} />
       {proxyOpen ? (
         <DailyRecordForm
           orgId={orgId}
@@ -6992,19 +7020,6 @@ function PlayerDetailPanel({
                 怪我人に戻す
               </button>
             )}
-            <button
-              onClick={onResetPin}
-              className="flex items-center gap-1 text-xs text-white border border-white/70 rounded-full px-3.5 py-2"
-            >
-              暗証番号を再設定
-            </button>
-            <button
-              onClick={onDelete}
-              className="flex items-center gap-1 text-xs text-white border border-white/70 rounded-full px-3.5 py-2"
-              title="選手をデータベースから完全に削除する"
-            >
-              削除
-            </button>
           </div>
         </div>
 
@@ -7214,6 +7229,15 @@ function PlayerDetailPanel({
                 );
               })}
             </ul>
+          </div>
+
+          <div className="flex flex-wrap gap-x-6 text-[13px]">
+            <button onClick={onResetPin} className="min-h-[44px] text-slate-600 underline underline-offset-4">
+              暗証番号を再設定
+            </button>
+            <button onClick={onDelete} className="min-h-[44px] text-red-600 underline underline-offset-4">
+              この選手を削除
+            </button>
           </div>
           </>
         )}
@@ -7563,12 +7587,11 @@ function ConsultationRequestCard({ orgId, player, setMyPlayer }) {
 
 // 選手ホームの一番上：今日やること（日報がまだなら送る／済みなら済みと分かる）と、連続記録
 const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
-function TodayCard({ player, onReport, onMenu, onGate }) {
+function TodayCard({ player, onReport, showPain, onGate }) {
   const done = reportedToday(player);
   const streak = reportStreak(player.reports);
   const now = new Date();
   // 直近7日。怪我をしている選手は、その日の患部の痛み（0〜10）を並べる
-  const showPain = Boolean(onMenu);
   const byDate = Object.fromEntries((player.reports || []).map((r) => [r.date, r]));
   const days = Array.from({ length: 7 }, (_, i) => {
     const d = new Date(now);
@@ -7614,22 +7637,13 @@ function TodayCard({ player, onReport, onMenu, onGate }) {
           今日の日報を送る
         </button>
       )}
-      {(onGate || onMenu) && (
-        <div className="mt-3 flex gap-2">
-          {onGate && (
-            <button
-              onClick={onGate}
-              className={`min-h-[52px] flex-1 rounded-full text-[15px] font-bold ${done ? "bg-blue-600 text-white" : "bg-slate-100 text-slate-900"}`}
-            >
-              PHASE を進める
-            </button>
-          )}
-          {onMenu && (
-            <button onClick={onMenu} className="min-h-[52px] flex-1 rounded-full bg-slate-100 text-[15px] font-bold text-slate-900">
-              補助トレーニング
-            </button>
-          )}
-        </div>
+      {onGate && (
+        <button
+          onClick={onGate}
+          className={`mt-4 min-h-[52px] w-full rounded-full text-[15px] font-bold ${done ? "bg-blue-600 text-white" : "bg-slate-100 text-slate-900"}`}
+        >
+          PHASE を進める
+        </button>
       )}
     </div>
   );
@@ -7844,21 +7858,12 @@ function MeetingReminder({ player, slots, viewer, hasOpenSlots, onGoBooking, onG
         {viewer === "self" ? "指導者との面談を行うことにしています。" : "選手との面談を行うことにしています。日程調整で枠を公開するか、チャットで日時を相談してください。"}
       </p>
       {viewer === "self" && (
-        <div className="flex gap-2 mt-3">
-          {hasOpenSlots && (
-            <button onClick={onGoBooking} className="min-h-[48px] flex-1 rounded-full bg-blue-600 text-white text-sm font-bold">
-              面談の枠を選ぶ
-            </button>
-          )}
-          <button
-            onClick={onGoRequest}
-            className={`min-h-[48px] flex-1 rounded-full text-sm font-bold ${
-              hasOpenSlots ? "border-2 border-slate-900 text-slate-900" : "bg-blue-600 text-white"
-            }`}
-          >
-            面談を申し込む
-          </button>
-        </div>
+        <button
+          onClick={hasOpenSlots ? onGoBooking : onGoRequest}
+          className="mt-3 min-h-[48px] w-full rounded-full bg-blue-600 text-white text-sm font-bold"
+        >
+          {hasOpenSlots ? "面談の枠を選ぶ" : "面談を申し込む"}
+        </button>
       )}
     </div>
   );
@@ -8070,6 +8075,7 @@ function GatePanel({
               {!st.auto && (
                 <div className="ml-10">
                   <div className="flex flex-wrap items-center gap-x-2">
+                    {(st.self || st.staff || pendingMedia[idx]) && (
                     <button
                       onClick={() => record(idx, false)}
                       disabled={busyIdx === idx}
@@ -8079,6 +8085,7 @@ function GatePanel({
                     >
                       できていない
                     </button>
+                    )}
                     <MediaUploadButton
                       plain
                       playerId={player.id}
@@ -8273,6 +8280,7 @@ function ImagingFindingsCard({ player, onSave }) {
         placeholder="例：MRIにて大腿二頭筋長頭近位部に軽度の腱付着部損傷を認める。腱実質内の高信号変化は軽微。"
         className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
       />
+      {(saving || saved || text !== (player.imagingFindings || "")) && (
       <div className="flex items-center gap-2 mt-2">
         <button
           onClick={handleSave}
@@ -8283,6 +8291,7 @@ function ImagingFindingsCard({ player, onSave }) {
         </button>
         {saved && <span className="text-xs text-green-600">保存しました</span>}
       </div>
+      )}
     </div>
   );
 }
@@ -8344,6 +8353,8 @@ function TreatmentCard({ player, onAddTreatments, onDeleteTreatment }) {
           </button>
         ))}
       </div>
+      {(saving || selected.length > 0) && (
+      <>
       <div className="flex gap-2 mb-2">
         <input
           type="date"
@@ -8366,6 +8377,8 @@ function TreatmentCard({ player, onAddTreatments, onDeleteTreatment }) {
       >
         {saving ? "記録中..." : "選択した処置を記録する"}
       </button>
+      </>
+      )}
 
       {player.treatments.length > 0 && (
         <div className="mt-4 pt-4 border-t border-slate-100 space-y-1.5">
@@ -9143,52 +9156,28 @@ const PLAYER_TAB_DEFS = [
   { key: "more", label: "その他", icon: MoreIcon },
 ];
 
-// 画面下のタブを小さく描き、押す場所を示す
-function GuideMiniNav({ active }) {
-  return (
-    <div className="grid grid-cols-6 bg-white rounded-lg border border-slate-200 mt-3" aria-hidden="true">
-      {PLAYER_TAB_DEFS.map((t) => {
-        const Icon = t.icon;
-        const on = t.key === active;
-        return (
-          <div
-            key={t.key}
-            className={`relative flex flex-col items-center py-1.5 text-[11px] font-bold ${on ? "text-blue-600" : "text-slate-300"}`}
-          >
-            <Icon size={14} />
-            {t.label}
-            
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-function GuideCard({ n, title, tab, onGo, goLabel, children, art }) {
+function GuideCard({ n, title, tab, children, art }) {
+  const t = PLAYER_TAB_DEFS.find((d) => d.key === tab);
+  const Icon = t?.icon;
   return (
     <div className="card-flush">
       <div className="px-4 sm:px-5 py-5">
         <p className="heading" data-testid="guide-title">
           <span className="font-num mr-1.5 text-[40px] leading-none text-orange-500">{n}.</span> {title}
         </p>
+        {t && (
+          <p className="mt-1.5 flex items-center gap-1.5 text-[13px] font-bold text-orange-500">
+            <Icon size={18} /> {t.label}
+          </p>
+        )}
         <div className="text-sm text-slate-600 leading-relaxed mt-2 space-y-1">{children}</div>
         <div className="mt-4 rounded-lg bg-slate-50 px-4 py-3">{art}</div>
-        {tab && <GuideMiniNav active={tab} />}
-        {onGo && (
-          <button
-            onClick={onGo}
-            className="mt-3 w-full py-2.5 rounded-lg border border-blue-200 text-blue-700 text-sm font-bold hover:bg-blue-50 flex items-center justify-center gap-1"
-          >
-            {goLabel}
-          </button>
-        )}
       </div>
     </div>
   );
 }
 
-function UsageGuideTab({ onGoTab, protocol, onReachEnd }) {
+function UsageGuideTab({ protocol, onReachEnd }) {
   // 一番下まで読んだら知らせる
   const endRef = React.useRef(null);
   useEffect(() => {
@@ -9220,8 +9209,6 @@ function UsageGuideTab({ onGoTab, protocol, onReachEnd }) {
         n={++no}
         title="毎日、日報を送る"
         tab="report"
-        onGo={() => onGoTab("report")}
-        goLabel="日報を書く"
         art={
           <div className="space-y-2" aria-hidden="true">
             <div className="flex items-center justify-between text-xs text-slate-500">
@@ -9238,9 +9225,6 @@ function UsageGuideTab({ onGoTab, protocol, onReachEnd }) {
                   {f}
                 </span>
               ))}
-            </div>
-            <div className="rounded-lg bg-blue-600 text-white text-xs font-bold text-center py-1.5 flex items-center justify-center gap-1">
-              指導者に送信する
             </div>
           </div>
         }
@@ -9266,8 +9250,6 @@ function UsageGuideTab({ onGoTab, protocol, onReachEnd }) {
         n={++no}
         title="GATE で段階を進める"
         tab="home"
-        onGo={() => onGoTab("home")}
-        goLabel="ホームを見る"
         art={
           <div className="space-y-1.5" aria-hidden="true">
             {["条件 1", "条件 2"].map((c, i) => (
@@ -9279,9 +9261,6 @@ function UsageGuideTab({ onGoTab, protocol, onReachEnd }) {
                 </span>
               </div>
             ))}
-            <div className="rounded-lg bg-blue-600 text-white text-xs font-bold text-center py-1.5">
-              確認して次のPHASEへ進む
-            </div>
           </div>
         }
       >
@@ -9294,8 +9273,6 @@ function UsageGuideTab({ onGoTab, protocol, onReachEnd }) {
         n={++no}
         title="補助トレーニングを見る"
         tab="menu"
-        onGo={() => onGoTab("menu")}
-        goLabel="補助トレーニングを見る"
         art={
           <div className="space-y-1.5" aria-hidden="true">
             {["Heel Dig ISO", "Double-leg Hip Lift"].map((m) => (
@@ -9349,8 +9326,6 @@ function UsageGuideTab({ onGoTab, protocol, onReachEnd }) {
         n={++no}
         title="指導者と連絡をとる"
         tab="chat"
-        onGo={() => onGoTab("chat")}
-        goLabel="連絡・面談を開く"
         art={
           <div className="space-y-1.5" aria-hidden="true">
             <div className="flex justify-end">
@@ -9372,8 +9347,6 @@ function UsageGuideTab({ onGoTab, protocol, onReachEnd }) {
         n={++no}
         title="面談の申し込み・予約"
         tab="chat"
-        onGo={() => onGoTab("chat")}
-        goLabel="連絡・面談を開く"
         art={
           <div className="bg-white rounded-lg border border-slate-200 px-3 py-2 flex items-center justify-between" aria-hidden="true">
             <span className="text-xs text-slate-600 flex items-center gap-1">
@@ -9471,6 +9444,7 @@ function InjuryDateCard({ orgId, player, protocol, setMyPlayer }) {
           onChange={(e) => setDate(e.target.value)}
           className="flex-1 border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
         />
+      {(saving || (date || "") !== (player.injuryDate || "")) && (
         <button
           onClick={handleSave}
           disabled={saving}
@@ -9478,6 +9452,7 @@ function InjuryDateCard({ orgId, player, protocol, setMyPlayer }) {
         >
           {saving ? "保存中..." : "保存"}
         </button>
+      )}
       </div>
       {elapsed !== null && <p className="text-xs text-slate-500">受傷から {elapsed} 日経過しています。</p>}
       {player.reinjuryDate && (
@@ -10482,7 +10457,7 @@ function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, 
           <TodayCard
             player={player}
             onReport={() => changeTab("report")}
-            onMenu={hasProtocol ? () => changeTab("menu") : null}
+            showPain={hasProtocol}
             onGate={
               hasProtocol && !player.completedAt
                 ? () => document.getElementById("gate-panel")?.scrollIntoView({ behavior: "smooth", block: "start" })
@@ -10543,18 +10518,10 @@ function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, 
           </div>
 
           {continueRule && (
-            <button
-              onClick={() => changeTab("menu")}
-              className="card block w-[calc(100%+2rem)] sm:w-full text-left"
-            >
-              <p className="heading">
-                {continueRule.title}
-              </p>
+            <div className="card">
+              <p className="heading">{continueRule.title}</p>
               <p className="text-sm text-slate-600 leading-relaxed mt-1">{continueRule.text}</p>
-              <p className="text-sm font-bold text-blue-600 mt-2">
-                補助トレーニングで種目と負荷のステップを見る
-              </p>
-            </button>
+            </div>
           )}
           </>
           )}
@@ -10685,7 +10652,7 @@ function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, 
             </p>
             <SimpleTrendChart reports={player.reports} />
             <div className="mt-4">
-              <ConditionTrends reports={player.reports} />
+              <ConditionTrends reports={player.reports} hidePain={hasProtocol} />
             </div>
           </div>
 
@@ -10738,6 +10705,8 @@ function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, 
             この端末から選手ログアウト
           </button>
 
+          <SwitchLinks from="player" />
+
           {/* 免責文は「その他」の一番下に、入力内容にかかわらず常に同じ文面で出す */}
           <StandingNotice />
           <p className="text-center text-xs text-slate-400">{APP_BUILD}</p>
@@ -10748,7 +10717,7 @@ function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, 
       <TermsGate playerId={player.id} />
 
       {tab === "guide" && (
-        <UsageGuideTab onGoTab={changeTab} protocol={protocol} onReachEnd={() => setGuideRead(true)} />
+        <UsageGuideTab protocol={protocol} onReachEnd={() => setGuideRead(true)} />
       )}
 
       {/* スマホのブラウザで開いているとき：ホーム画面に追加するまで、この画面で止める
@@ -12203,22 +12172,20 @@ const REPORT_REACTIONS = [
 ];
 const roleOrder = (role) => CHAT_STAFF_ROLES.findIndex((o) => o.value === role);
 
-function ReportReactions({ reactions, staff, role, busy, onToggle }) {
+function ReportReactions({ reactions, staff, role, busy, onToggle, children }) {
   const kinds = staff ? REPORT_REACTIONS : REPORT_REACTIONS.filter((k) => reactions.some((x) => x.kind === k.kind));
   if (kinds.length === 0) return null;
   return (
     <div className="mt-2 flex flex-wrap gap-1.5">
       {kinds.map((k) => {
-        const Icon = k.icon;
         const rows = reactions.filter((x) => x.kind === k.kind).sort((a, b) => roleOrder(a.author_role) - roleOrder(b.author_role));
         const roles = rows.map((x) => CHAT_STAFF_ROLE_LABELS[x.author_role] || "指導者").join("・");
         const mine = staff && rows.some((x) => x.author_role === role);
-        const cls = `inline-flex items-center gap-1 min-h-[32px] px-2.5 rounded-md border text-xs font-bold ${
+        const cls = `inline-flex items-center gap-1 min-h-[36px] px-2.5 rounded-full border text-xs font-bold ${
           mine ? "bg-blue-600 border-blue-600 text-white" : rows.length ? "bg-blue-50 border-blue-200 text-blue-700" : "bg-white border-slate-300 text-slate-500"
         }`;
         const inner = (
           <>
-            <Icon size={13} />
             {k.label}
             {roles && <span className={`font-normal ${mine ? "text-blue-100" : "text-slate-500"}`}>{roles}</span>}
           </>
@@ -12233,6 +12200,7 @@ function ReportReactions({ reactions, staff, role, busy, onToggle }) {
           </span>
         );
       })}
+      {children}
     </div>
   );
 }
@@ -12541,6 +12509,15 @@ function ReportThread({ player, viewer, focusReportId = null, focusAt = null }) 
 
   if (list.length === 0) return null;
 
+  const commentButton = (r) => (
+    <button
+      onClick={() => { setOpenId(r.id); setText(""); setError(null); }}
+      className="min-h-[36px] px-1.5 text-[13px] font-bold text-slate-900 underline underline-offset-4"
+    >
+      {staff ? "コメント" : "返信する"}
+    </button>
+  );
+
   return (
     <div className={staff ? "mt-3" : "card"}>
       <div className="flex items-center justify-between gap-2 mb-2">
@@ -12563,7 +12540,9 @@ function ReportThread({ player, viewer, focusReportId = null, focusAt = null }) 
               </p>
             ) : null}
             {reactionsReady && (
-              <ReportReactions reactions={reactionsOf(r.id)} staff={staff} role={role} busy={reacting} onToggle={(kind) => toggleReaction(r, kind)} />
+              <ReportReactions reactions={reactionsOf(r.id)} staff={staff} role={role} busy={reacting} onToggle={(kind) => toggleReaction(r, kind)}>
+                {staff && openId !== r.id && commentButton(r)}
+              </ReportReactions>
             )}
             {of(r.id).map((c) => (
               <div key={c.id} className={`mt-2 rounded-lg px-3 py-2 border ${c.sender === "player" ? "bg-white border-slate-200 ml-6" : "bg-blue-50 border-blue-100 mr-6"}`}>
@@ -12610,14 +12589,7 @@ function ReportThread({ player, viewer, focusReportId = null, focusAt = null }) 
                 </div>
               </div>
             ) : (
-              (staff || of(r.id).length > 0) && (
-                <button
-                  onClick={() => { setOpenId(r.id); setText(""); setError(null); }}
-                  className="mt-2 min-h-[36px] px-3 rounded-md border border-slate-300 bg-white text-xs font-bold text-slate-600"
-                >
-                  {staff ? "コメントする" : "返信する"}
-                </button>
-              )
+              (staff ? !reactionsReady : of(r.id).length > 0) && <div className="mt-2">{commentButton(r)}</div>
             )}
           </li>
         ))}
@@ -12786,6 +12758,10 @@ function AthleteMetricsCard({ player, onSaved }) {
     }
   };
 
+  const toNum = (v) => (v === "" || v === null || v === undefined ? null : Number(v));
+  const same = (a, b) => toNum(a) === toNum(b);
+  const changed = !same(weight, player.bodyWeightKg) || !same(time, player.baselineTimeSec) || !same(dist, player.baselineDistanceM ?? 100);
+
   return (
     <div className="card">
       <p className="heading mb-1">
@@ -12825,6 +12801,7 @@ function AthleteMetricsCard({ player, onSaved }) {
           />
         </div>
       </div>
+      {(saving || saved || changed) && (
       <div className="flex items-center gap-2 mt-3">
         <button
           onClick={handleSave}
@@ -12835,6 +12812,7 @@ function AthleteMetricsCard({ player, onSaved }) {
         </button>
         {saved && <span className="text-xs text-green-600">保存しました</span>}
       </div>
+      )}
     </div>
   );
 }
@@ -12890,6 +12868,7 @@ function JissClassificationCard({ player, protocol, readOnly, onSaved }) {
             ))}
           </select>
           <p className="text-[11px] text-slate-400 mt-2">{JISS_NOTES.join("／")}</p>
+      {(saving || saved || grade !== (player.jissGrade ?? "")) && (
           <div className="flex items-center gap-2 mt-3">
             <button
               onClick={handleSave}
@@ -12900,6 +12879,7 @@ function JissClassificationCard({ player, protocol, readOnly, onSaved }) {
             </button>
             {saved && <span className="text-xs text-green-600">保存しました</span>}
           </div>
+      )}
         </>
       )}
     </div>
@@ -13057,6 +13037,7 @@ function HamstringClassificationCard({ orgId, player, protocol, readOnly, onSave
           <p className="text-[11px] text-slate-400 mt-2">
             {BAMIC_NOTES.a}／{BAMIC_NOTES.b}／{BAMIC_NOTES.c}
           </p>
+      {(saving || saved || grade !== (player.bamicGrade ?? "") || muscle !== (player.hamstringMuscle ?? "") || location !== (player.hamstringLocation ?? "")) && (
           <div className="flex items-center gap-2 mt-3">
             <button
               onClick={handleSave}
@@ -13067,6 +13048,7 @@ function HamstringClassificationCard({ orgId, player, protocol, readOnly, onSave
             </button>
             {saved && <span className="text-xs text-green-600">保存しました</span>}
           </div>
+      )}
         </>
       )}
 
@@ -14851,6 +14833,7 @@ function YouthPlayerHome({ orgId, player, setMyPlayer, onLogout }) {
           <button onClick={onLogout} className="w-full min-h-[48px] rounded-xl border border-slate-300 bg-white text-sm font-bold text-slate-600 flex items-center justify-center gap-1.5">
             ログアウト
           </button>
+          <SwitchLinks from="player" />
           <p className="text-center text-xs text-slate-400">{APP_BUILD}</p>
         </div>
       )}
