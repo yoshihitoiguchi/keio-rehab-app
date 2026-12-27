@@ -9,7 +9,6 @@
 
 // 記録する項目（組織ごとにオン・オフ）。順番は入力画面の順。
 export const CONDITION_ITEMS = [
-  { key: "condition", label: "体調（良い／悪い）" },
   { key: "fatigue", label: "疲労" },
   { key: "sleep_quality", label: "睡眠の質" },
   { key: "sleep_hours", label: "睡眠時間" },
@@ -17,7 +16,7 @@ export const CONDITION_ITEMS = [
   { key: "practice_minutes", label: "練習時間" },
   { key: "rpe", label: "練習のきつさ（RPE）" },
   { key: "pain", label: "痛み（部位と強さ）" },
-  { key: "honne", label: "本音・スタンプ" },
+  { key: "honne", label: "メニューと気づき" },
 ];
 
 export const DEFAULT_CONDITION_ITEMS = {
@@ -49,7 +48,6 @@ export function criteriaTexts(c) {
   if (v.pain_min?.on) out.push({ key: "pain_min", text: `痛みが ${v.pain_min.value} 以上` });
   if (v.pain_days?.on) out.push({ key: "pain_days", text: `痛み（${v.pain_days.min} 以上）が ${v.pain_days.days} 日続く` });
   if (v.sleep_short?.on) out.push({ key: "sleep_short", text: `睡眠 ${v.sleep_short.hours} 時間未満が ${v.sleep_short.days} 日続く` });
-  if (v.condition_bad?.on) out.push({ key: "condition_bad", text: "体調「悪い」" });
   if (v.sos?.on) out.push({ key: "sos", text: "SOS" });
   return out;
 }

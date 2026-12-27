@@ -1497,6 +1497,17 @@ ok(/段階④（v17）が適用済みのため、③は戻せません/.test((aw
 ok(/段階③（v16）が有効|段階④（v17）が適用済み/.test((await run("supabase_rollback_v15.sql")) || ""), "[④] ④の後は①も戻せない");
 ok(Number((await as(null, "select count(*) as n from players")).rows?.[0]?.n) === 0, "[④] 戻そうとしても、データは匿名キーでは1件も読めないまま");
 
+// ===== v63：練習日誌に痛みの種類と動画のリンク =====
+{
+  const F63 = "supabase_migration_v63_diary_contact.sql";
+  ok(!(await run(F63)), "[v63] 適用 1 回目");
+  ok(!(await run(F63)), "[v63] 適用 2 回目（冪等）");
+  const ins = async (cols, vals) => { try { await db.exec(`insert into reports (player_id, date, vas${cols}) values ('p-b1', '2026-12-10', 2${vals})`); return null; } catch (e) { return e.message; } };
+  ok(!(await ins("", "")), "[v63] 新しい列を送らない今までのアプリからも保存できる");
+  ok(!(await ins(", pain_type, video_url", ", 'dull', 'https://youtu.be/abc'")), "[v63] 痛みの種類とリンクを保存できる");
+  ok(!!(await ins(", pain_type", ", 'xxx'")) && !!(await ins(", video_url", ", 'javascript:alert(1)'")), "[v63] 決まった種類と http(s) のリンクだけ受け付ける");
+}
+
 // ===== v61：default 組織を削除する（ひな形は keiotf だけ） =====
 {
   const F61 = "supabase_migration_v61_remove_default_org.sql";
