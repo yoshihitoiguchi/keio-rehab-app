@@ -357,7 +357,7 @@ function errText(err) {
 
 // 画面右上に表示するビルド識別子。
 // デプロイが反映されているかを一目で確認するためのもの。
-const APP_BUILD = "v15.73";
+const APP_BUILD = "v15.74";
 // 種目の動画の「共通の動画」を書き換えられる組織（v51。ほかの組織の指導者が登録した動画は、その組織にだけ出る）。
 // 新しい組織のひな形でもあるので、管理者画面から削除できない（v61）
 const VIDEO_MASTER_ORG = "keiotf";
@@ -983,7 +983,7 @@ function CriteriaResult({ report, staffView }) {
       {!staffView && (
         <div className="flex items-center gap-4 border-b border-slate-200 pb-5 pt-2">
           <SentStamp />
-          <p className="text-lg text-green-700 font-bold">指導者に送信しました</p>
+          <p className="text-lg text-green-700 font-bold">記録しました</p>
         </div>
       )}
       <div>
@@ -1397,7 +1397,7 @@ function UpdateNotice() {
       className="fixed z-40 left-3 right-3 bottom-[calc(72px+env(safe-area-inset-bottom,0px))] lg:bottom-4 sm:left-auto sm:right-4 sm:w-80 bg-slate-900 text-white rounded-xl shadow-lg px-4 py-3 flex items-center gap-3 print:hidden"
     >
       <p className="text-xs flex-1 leading-snug">
-        新しいバージョンがあります。日報・チャットの書きかけは消えません。
+        新しいバージョンがあります。練習日誌・チャットの書きかけは消えません。
       </p>
       <button
         onClick={() => window.location.reload()}
@@ -5678,7 +5678,7 @@ function ProtocolCard({ protocol, onDelete, onSaveVideo, onSaveScheme, onSaveCon
 const PLAYER_SORTS = [
   { key: "phase", label: "PHASE順" },
   { key: "pain", label: "痛みが高い順" },
-  { key: "noReport", label: "日報なしを上に" },
+  { key: "noReport", label: "練習日誌なしを上に" },
   { key: "attention", label: "新着・未対応を上に" },
   { key: "name", label: "名前順" },
 ];
@@ -5817,7 +5817,7 @@ function TeamWeekSummaryCard({ players }) {
         <tbody>
           {row("入力した人", `${sum.thisWeek.players}名`, `${sum.lastWeek.players}名`)}
           {row("入力率", pct(sum.thisWeek), pct(sum.lastWeek))}
-          {row("基準に当たった日報", `${sum.thisWeek.alertReports}件`, `${sum.lastWeek.alertReports}件`)}
+          {row("基準に当たった練習日誌", `${sum.thisWeek.alertReports}件`, `${sum.lastWeek.alertReports}件`)}
           {row("負荷の平均", sum.thisWeek.avgLoad ?? "-", sum.lastWeek.avgLoad ?? "-")}
         </tbody>
       </table>
@@ -5928,7 +5928,7 @@ function PlayerManagement({ orgId, masterProtocols, coachPlayers, setCoachPlayer
 
   const deletePlayer = async (playerId, playerName) => {
     const confirmed = await askConfirm(`「${playerName}」のデータを削除しますか？`, {
-      body: "日報・チャットなどの記録もすべて消えます。この操作は取り消せません。",
+      body: "練習日誌・チャットなどの記録もすべて消えます。この操作は取り消せません。",
       okLabel: "削除する",
       danger: true,
     });
@@ -6179,7 +6179,7 @@ function PlayerManagement({ orgId, masterProtocols, coachPlayers, setCoachPlayer
             {listView === "injured" ? "怪我人" : "復帰者を含む"} {visiblePlayers.length}名
             {visiblePlayers.length > 0 && (
               <span className="text-sm text-slate-500 ml-2">
-                今日の日報 {visiblePlayers.filter((p) => reportedToday(p)).length}/{visiblePlayers.length}
+                今日の練習日誌 {visiblePlayers.filter((p) => reportedToday(p)).length}/{visiblePlayers.length}
               </span>
             )}
           </p>
@@ -6334,7 +6334,7 @@ function PlayerManagement({ orgId, masterProtocols, coachPlayers, setCoachPlayer
                     )}
                     {!isCompleted && !reportedToday(p) && (
                       <span className="text-[11px] font-bold px-2 py-0.5 rounded-sm border border-slate-300 text-slate-500">
-                        日報なし
+                        練習日誌なし
                       </span>
                     )}
                   </div>
@@ -6815,7 +6815,7 @@ function InjuryStartCard({ player, protocols, setCoachPlayers }) {
 }
 
 const DETAIL_TABS = [
-  { key: "report", label: "日報" },
+  { key: "report", label: "練習日誌" },
   { key: "gate", label: "GATE" },
   { key: "menu", label: "補助トレ" },
   { key: "record", label: "記録" },
@@ -7035,7 +7035,7 @@ function PlayerDetailPanel({
           <ConsultationInbox player={player} onClose={onCloseConsultation} />
 
           <div className="card">
-            <h4 className="heading mb-3">本日の日報</h4>
+            <h4 className="heading mb-3">本日の練習日誌</h4>
             {!report && <p className="text-sm text-slate-400">まだ報告がありません。</p>}
             {report && (
               <div className="grid grid-cols-2 gap-x-6 border-t border-slate-200">
@@ -7466,7 +7466,10 @@ function SimpleTrendChart({ reports, limit = 14 }) {
 //   ・フェーズは自動で進めない。条件がそろったら人が確認して進める
 // ============================================================
 // 選手の声（2026-12-22）：補助トレーニングを全部やらないと進めないと思われていた。入力に関係なく同じ文を出す
-const GATE_ONLY_TEXT = "進む条件は GATE だけです。補助トレーニングを全部やり終えていなくても進めます。";
+const GATE_ONLY_TEXT = "GATE によって復帰を進めます。補助トレーニングを全部やり終えていなくても進めます。";
+// 補助トレーニングの位置づけ（作者の言葉 2026-12-27：「今日はメニューやめとこうの日に補助メニューやっていく感じ」）。
+// 中止の基準の「その日のメニュー」には補助トレーニングも含まれるので、2文目を必ず一緒に出す。入力に関係なく同じ文を出す
+const SUPPORT_TEXT = "「今日はメニューをやめておこう」という日に取り組むトレーニングです。中止の基準に当てはまる日は、補助トレーニングも休みます。";
 function isNextDayItem(text) {
   return text.includes("実施後") && text.includes("翌日");
 }
@@ -7588,7 +7591,7 @@ function TodayCard({ player, onReport, showPain, onGate }) {
         <p className="heading">
           {now.getMonth() + 1}月{now.getDate()}日（{WEEKDAYS[now.getDay()]}）
         </p>
-        {streak >= 2 && <p className="text-sm text-slate-900">日報 {streak}日連続</p>}
+        {streak >= 2 && <p className="text-sm text-slate-900">練習日誌 {streak}日連続</p>}
       </div>
       <div className="mt-3 flex">
         {days.map((d) => {
@@ -7609,15 +7612,15 @@ function TodayCard({ player, onReport, showPain, onGate }) {
           );
         })}
       </div>
-      <p className="mt-1 text-xs text-slate-400">{showPain ? "日報に書いた患部の痛み（0〜10）" : "記録した日"}</p>
+      <p className="mt-1 text-xs text-slate-400">{showPain ? "練習日誌に書いた患部の痛み（0〜10）" : "記録した日"}</p>
       {done ? (
         <div className="mt-5 flex items-center gap-4">
           <SentStamp size={76} />
-          <p className="text-base font-bold text-green-600">今日の日報は送信済み</p>
+          <p className="text-base font-bold text-green-600">今日の練習日誌は記録済み</p>
         </div>
       ) : (
         <button onClick={onReport} className="btn-main bg-blue-600 mt-5">
-          今日の日報を送る
+          今日の練習日誌を記録する
         </button>
       )}
       {onGate && (
@@ -7954,14 +7957,14 @@ function GatePanel({
 
   const itemState = (idx, text) => {
     if (isNextDayItem(text)) {
-      if (!nextDayReport) return { ok: false, note: "翌日の日報を待っています", auto: true };
+      if (!nextDayReport) return { ok: false, note: "翌日の練習日誌を待っています", auto: true };
       if (nextDayStop.length > 0)
         return {
           ok: false,
-          note: `翌日の日報が中止の基準に当てはまりました（${nextDayStop[0].fact}）`,
+          note: `翌日の練習日誌が中止の基準に当てはまりました（${nextDayStop[0].fact}）`,
           auto: true,
         };
-      return { ok: true, note: `翌日の日報（${nextDayReport.date}）を確認`, auto: true };
+      return { ok: true, note: `翌日の練習日誌（${nextDayReport.date}）を確認`, auto: true };
     }
     const self = latestFor(idx, "self");
     const staff = latestFor(idx, "staff");
@@ -9133,7 +9136,7 @@ function PlayerRegisterForm({ orgId, masterProtocols, playerDirectory, setPlayer
 const PLAYER_TAB_DEFS = [
   { key: "home", label: "ホーム", icon: TrackIcon },
   { key: "menu", label: "補助トレ", icon: BarbellIcon },
-  { key: "report", label: "日報", icon: NoteIcon },
+  { key: "report", label: "練習日誌", icon: NoteIcon },
   { key: "chat", label: "連絡・面談", icon: TalkIcon }, // チャットと、面談の申し込み
   { key: "guide", label: "使い方", icon: WhistleIcon },
   { key: "more", label: "その他", icon: MoreIcon },
@@ -9183,14 +9186,14 @@ function UsageGuideTab({ protocol, onReachEnd }) {
           使い方
         </p>
         <p className="text-sm text-slate-600 mt-1 leading-relaxed">
-          毎日の日報と、段階ごとのチェックで、復帰までの道のりを指導者と共有します。
+          練習日誌と GATE のチェックで、復帰までの道のりを指導者と共有します。
           画面の下のタブで切り替えます。
         </p>
       </div>
 
       <GuideCard
         n={++no}
-        title="毎日、日報を送る"
+        title="練習日誌を記録する"
         tab="report"
         art={
           <div className="space-y-2" aria-hidden="true">
@@ -9212,7 +9215,7 @@ function UsageGuideTab({ protocol, onReachEnd }) {
           </div>
         }
       >
-        <p>痛み・疲労・睡眠・気分を、スライダーと顔のボタンで選んで送信します。1分ほどで終わります。</p>
+        <p>痛み・疲労・睡眠・気分を、スライダーと顔のボタンで選んで記録します。1分ほどで終わります。</p>
         <p>書きかけでアプリを閉じても、続きから書けます。書けなかった日の分も、日付を選んであとから記録できます。</p>
       </GuideCard>
 
@@ -9226,12 +9229,12 @@ function UsageGuideTab({ protocol, onReachEnd }) {
           </div>
         }
       >
-        <p>強い不安や痛みがあるときは、日報の「指導者に連絡する（SOS）」をオンにして送信します。</p>
+        <p>強い不安や痛みがあるときは、練習日誌の「SOS」を押すと、すぐに指導者に伝わります。</p>
       </GuideCard>
 
       <GuideCard
         n={++no}
-        title="GATE で段階を進める"
+        title="GATE によって復帰を進める"
         tab="home"
         art={
           <div className="space-y-1.5" aria-hidden="true">
@@ -9247,14 +9250,14 @@ function UsageGuideTab({ protocol, onReachEnd }) {
           </div>
         }
       >
-        <p>ホームには、いまの PHASE の条件（GATE）が並びます。できた項目は「できた」を押して記録します。</p>
-        <p>全部そろったら、自分で「次のPHASEへ進む」を押します。自動では進みません。</p>
+        <p>GATE は、次の PHASE に進むための条件です。ホームに並ぶ項目を、できたら「できた」を押して記録します。</p>
+        <p>全部そろったら「次のPHASEへ進む」を押します。これをくり返して、最後の PHASE まで復帰を進めます。</p>
         <p>{GATE_ONLY_TEXT}</p>
       </GuideCard>
 
       <GuideCard
         n={++no}
-        title="補助トレーニングを見る"
+        title="メニューを休む日は補助トレーニング"
         tab="menu"
         art={
           <div className="space-y-1.5" aria-hidden="true">
@@ -9267,7 +9270,8 @@ function UsageGuideTab({ protocol, onReachEnd }) {
           </div>
         }
       >
-        <p>いまの PHASE までに始まった種目が、全部表示されます（前の PHASE の種目も続けます）。</p>
+        <p>{SUPPORT_TEXT}</p>
+        <p>いまの PHASE の種目と、これまでの PHASE でやってきた種目が並びます。</p>
         <p>体重や基準タイムを入れると、「+10%BW」「@82%」などが実際の重さ・タイムに換算されます。</p>
       </GuideCard>
 
@@ -10246,8 +10250,8 @@ function DailyRecordForm({ orgId, player, protocol, mode = "self", onSaved, onSo
             value={honne}
             onChange={(e) => setHonne(e.target.value)}
             rows={2}
-            placeholder={isSelf ? "練習日誌：やったこと・感じたこと（なくても送れます）" : "メモ"}
-            aria-label="練習日誌"
+            placeholder={isSelf ? "やったこと・感じたこと（なくても記録できます）" : "メモ"}
+            aria-label="やったこと・感じたこと"
             className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
           <div className="flex flex-wrap gap-1.5 mt-2" data-testid="stamps">
@@ -10289,15 +10293,15 @@ function DailyRecordForm({ orgId, player, protocol, mode = "self", onSaved, onSo
         data-testid="daily-submit"
       >
         {sending && <Loader2 size={16} className="animate-spin" />}
-        {sending ? "送信中..." : pastDate ? "記録する" : isSelf ? "送信する" : "代わりに記録する"}
+        {sending ? "記録中..." : isSelf ? "記録する" : "代わりに記録する"}
       </button>
       </div>
       {submitted && (
         <div className="mt-4 pt-4 border-t border-slate-200">
           {submitted.done ? (
             <div className="flex items-center gap-4" data-testid="daily-sent">
-              <SentStamp label={isSelf ? "送信済み" : "記録済み"} />
-              <p className="text-lg font-bold text-green-700">{isSelf ? "送信しました" : "記録しました"}</p>
+              <SentStamp />
+              <p className="text-lg font-bold text-green-700">記録しました</p>
             </div>
           ) : (
             <CriteriaResult report={submitted} />
@@ -10839,8 +10843,8 @@ function PlayerPersonalDashboard({ orgId, player, protocol, setMyPlayer, slots, 
 //   アプリを閉じていても、端末に通知が届くようにする。端末ごとに本人が許可する必要がある。
 //   通知の文面は短い定型文だけ（選手名・メッセージの本文は出さない）。
 const NOTIFY_EVENTS = {
-  player: "指導者からメッセージ・日報へのコメントが届いたとき、面談が決まったとき・近づいたとき、夜8時に日報がまだのとき",
-  coach: "選手からメッセージ・日報への返信・面談の申し込み・面談の予約・SOS があったとき、面談が近づいたとき",
+  player: "指導者からメッセージ・練習日誌へのコメントが届いたとき、面談が決まったとき・近づいたとき、夜8時に練習日誌がまだのとき",
+  coach: "選手からメッセージ・練習日誌への返信・面談の申し込み・面談の予約・SOS があったとき、面談が近づいたとき",
 };
 function NotifyToggle({ orgId, role, playerId }) {
   const [state, setState] = useState("loading"); // loading | unsupported | denied | on | off
@@ -11784,9 +11788,9 @@ function buildExports(players, protocols, anonymous) {
       ]),
     },
     reports: {
-      file: "日報.csv",
+      file: "練習日誌.csv",
       // v15.40：毎日のコンディションの列を後ろに足した（前の列の並びは変えない）
-      header: ["選手", "日付", "痛み", "疲労度", "睡眠の質", "気分", "恐怖心", "抜ける接地", "RPE", "練習日誌",
+      header: ["選手", "日付", "痛み", "疲労度", "睡眠の質", "気分", "恐怖心", "抜ける接地", "RPE", "やったこと・感じたこと",
         "体調", "睡眠時間", "練習時間（分）", "きつさ（0〜10）", "負荷", "痛みの部位", "スタンプ", "入力"],
       rows: players.flatMap((p, i) =>
         p.reports.map((r) => [nameOf(p, i), r.date || "", r.vas ?? "", r.fatigue ?? "", r.sleepQuality ?? "", r.mental ?? "", r.fear ?? "", r.slippingContact == null ? "" : r.slippingContact ? "あり" : "なし", r.rpe ?? "", anonymous ? "" : r.honne || "",
@@ -11816,7 +11820,7 @@ function ExportCard({ players, protocols, loading }) {
   const data = buildExports(players, protocols, anonymous);
   const items = [
     ["players", "選手一覧"],
-    ["reports", "日報"],
+    ["reports", "練習日誌"],
     ["phases", "PHASE の日数"],
     ["treatments", "治療の記録"],
   ];
@@ -11951,7 +11955,7 @@ function RecoverySummary({ player, protocol }) {
           </div>
         ))}
       </div>
-      <p className="text-xs font-bold text-slate-600 mt-4 mb-2">日報の推移（全期間）</p>
+      <p className="text-xs font-bold text-slate-600 mt-4 mb-2">練習日誌の推移（全期間）</p>
       <SimpleTrendChart reports={player.reports} limit={null} />
     </div>
   );
@@ -12447,7 +12451,7 @@ function UnrepliedReports({ players, onOpen }) {
   return (
     <div className="card print:hidden" data-testid="unreplied-reports">
       <p className="heading flex items-center gap-2 mb-2">
-        まだ返事していない日報
+        まだ返事していない練習日誌
         <span className="text-sm font-normal text-slate-500">{list.length}件</span>
       </p>
       <ul className="divide-y divide-slate-100">
@@ -12619,7 +12623,7 @@ function ReportThread({ player, viewer, focusReportId = null, focusAt = null }) 
     <div className={staff ? "mt-3" : "card"}>
       <div className="flex items-center justify-between gap-2 mb-2">
         <p className={"heading"}>
-          {staff ? "練習日誌とコメント" : "これまでの日報"}
+          {staff ? "練習日誌とコメント" : "これまでの練習日誌"}
         </p>
       </div>
       {error && <p className="text-xs text-red-500 mb-2">{error}</p>}
@@ -12638,7 +12642,7 @@ function ReportThread({ player, viewer, focusReportId = null, focusAt = null }) 
             {!staff && <ReportSummaryLine r={r} />}
             {staff || (r.honne || "").trim() ? (
               <p className={`text-sm whitespace-pre-wrap leading-relaxed mt-0.5 ${(r.honne || "").trim() ? "text-slate-800" : "text-slate-400"}`}>
-                {(r.honne || "").trim() || "練習日誌の記入なし"}
+                {(r.honne || "").trim() || "文章の記入なし"}
               </p>
             ) : null}
             {reactionsReady && (
@@ -12698,7 +12702,7 @@ function ReportThread({ player, viewer, focusReportId = null, focusAt = null }) 
       </ul>
       {!showAll && list.length > 3 && (
         <button onClick={() => setShowAll(true)} className="mt-2 w-full py-2.5 rounded-lg border border-slate-300 text-sm text-slate-700">
-          以前の日報を見る
+          以前の練習日誌を見る
         </button>
       )}
     </div>
@@ -14098,7 +14102,7 @@ function CumulativeMenuPanel({ player, protocol, readOnly, onChanged }) {
           補助トレーニング<span className="text-sm">（PHASE {player.currentPhase}時点）</span>
         </p>
         <p className="text-xs text-slate-500 mb-3">
-          前の PHASE の種目も続けます。PHASE を進める条件は GATE だけです。
+          {SUPPORT_TEXT}
         </p>
         <MenuByCategory
           exercises={current}

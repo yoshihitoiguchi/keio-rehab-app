@@ -1467,6 +1467,21 @@ ok(Number((await db.query("select count(*)::int n from pg_trigger where tgname =
   await db.exec("delete from exercise_videos where name = 'V60'");
 }
 
+// ===== v62：通知の「日報」を「練習日誌」に =====
+{
+  const F62 = "supabase_migration_v62_training_diary_wording.sql";
+  ok(!(await run(F62)), "[v62] 適用 1 回目");
+  ok(!(await run(F62)), "[v62] 適用 2 回目（冪等）");
+  const defs = (await db.query("select string_agg(pg_get_functiondef(p.oid), ' ') d from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'resprint_private' and p.proname in ('run_report_reminders_at','push_on_report_comment','push_on_report_reaction')")).rows[0].d;
+  ok(!defs.includes("日報") && defs.includes("今日の練習日誌を記録しましょう") && defs.includes("youth"), "[v62] 通知の文面に「日報」が残らず、育成チームを除く条件もそのまま");
+  const pb = (await db.query("select is_demo from players where id = 'p-b1'")).rows[0];
+  await db.exec("delete from net.calls; delete from resprint_private.reminder_log; update players set is_demo = false where id = 'p-b1'; delete from reports where player_id = 'p-b1' and date = '2026-12-16'");
+  const n = (await db.query("select resprint_private.run_report_reminders_at('2026-12-16 11:00+00'::timestamptz) n")).rows[0].n;
+  ok(n === 1 && (await calls())[0]?.body.body === "今日の練習日誌を記録しましょう", "[v62] お知らせが新しい文面で届く");
+  await db.query("update players set is_demo = $1 where id = 'p-b1'", [pb.is_demo]);
+  await db.exec("delete from net.calls; delete from resprint_private.reminder_log");
+}
+
 // ===== ④ finalize =====
 ok(!(await run("supabase_migration_v17_finalize.sql")), "[④] v17_finalize の実行 1 回目");
 ok(!(await run("supabase_migration_v17_finalize.sql")), "[④] v17_finalize の実行 2 回目（冪等）");
