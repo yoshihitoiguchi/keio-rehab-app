@@ -345,10 +345,10 @@ try {
     const p = await newPage(makeState({ injuryDaysAgo: 3 }), { seenGuide: false });
     await playerLogin(p);
     const tabs = await p.$$eval("nav button", (a) => a.map((n) => n.innerText.replace(/\d+/g, "").trim()));
-    ok(tabs.join("/") === "ホーム/補助トレ/練習日誌/連絡・面談/使い方/その他", "選手の下タブが6つ（チャットは「連絡・面談」に）");
+    ok(tabs.join("/") === "ホーム/補助トレ/練習日誌/面談/使い方/その他", "選手の下タブが6つ（チャットは「練習日誌」の中）");
     let t = await text(p);
     ok(t.includes("練習日誌を記録する") && t.includes("Strength / Eccentric は続ける"), "初めてのログインでは「使い方」が開き、続ける種目の説明がある");
-    for (const [label, want] of [["ホーム", false], ["補助トレ", false], ["練習日誌", false], ["連絡・面談", false], ["その他", true]]) {
+    for (const [label, want] of [["ホーム", false], ["補助トレ", false], ["練習日誌", false], ["面談", false], ["その他", true]]) {
       await clickText(p, label, "nav button"); await sleep(400);
       ok((await text(p)).includes("このアプリは診断を行いません") === want && (await noOverflow(p)), `「${label}」：免責文は${want ? "出る" : "出ない"}・横にはみ出さない`);
     }
@@ -382,7 +382,7 @@ try {
     ok(await noOverflow(p), "横にはみ出さない");
     await shot("gate-hojo");
     await clickText(p, "練習日誌", "nav button"); await sleep(600);
-    ok((await p.$('textarea[placeholder^="やったこと・感じたこと"]')) && !(await text(p)).includes("本音"), "自由記述の欄は「やったこと・感じたこと」");
+    ok((await p.$('#diary-text')) && (await text(p)).includes("今日のメニューと気づき") && !(await text(p)).includes("本音"), "自由記述の欄は「今日のメニューと気づき」");
     await shot("gate-report");
     await clickText(p, "使い方", "nav button"); await sleep(500);
     t = await text(p);
@@ -562,9 +562,9 @@ try {
     await clickText(p, "あとで"); await sleep(400);
     ok(!(await text(p)).includes("通知をオンにしてください"), "「あとで」で閉じられる");
     // 連絡・面談タブ：チャットと面談の申し込み
-    await clickText(p, "連絡・面談", "nav button"); await sleep(600);
+    await clickText(p, "面談", "nav button"); await sleep(600);
     t = await text(p);
-    ok(t.includes("指導者とのチャット") && t.includes("面談を申し込む"), "「連絡・面談」タブに、チャットと面談の申し込みがある");
+    ok(!t.includes("指導者とのチャット") && t.includes("面談を申し込む") && t.includes("面談予約"), "「面談」タブに、面談の枠と申し込みがある（チャットは練習日誌の中）");
     await clickText(p, "面談を申し込む"); await sleep(300);
     await p.type('textarea[placeholder^="話したいこと"]', "来週話したい");
     for (const e of await p.$$("button")) if ((await e.evaluate((n) => n.innerText.trim())) === "申し込む") { await e.click(); break; }
@@ -652,7 +652,7 @@ try {
     ok(firstCard === true, "「今日やること」でいちばん目立つボタンは、練習日誌を送る");
     await clickText(p, "今日の練習日誌を記録する"); await sleep(500);
     t = await text(p);
-    ok(t.includes("今日のコンディション") && t.includes("これまでの記録") && (await p.$$("svg polyline, svg path")).length > 0, "練習日誌タブに移動し、これまでの記録のグラフがある");
+    ok(t.includes("今日のメニューと気づき") && t.includes("これまでの記録") && (await p.$$("svg polyline, svg path")).length > 0, "練習日誌タブに移動し、これまでの記録のグラフがある");
     {
       const svgText = await p.$eval('svg[aria-label="コンディションの推移"]', (s) => s.textContent);
       ok(["0", "5", "10"].every((v) => svgText.includes(v)) && svgText.includes(`${Number(day(-3).slice(5, 7))}/${Number(day(-3).slice(8, 10))}`), "グラフに目盛り（0・5・10）と日付が出る");
@@ -666,7 +666,7 @@ try {
       if (process.env.SHOT_DIR) await p.screenshot({ path: process.env.SHOT_DIR + "/trend-player.png", fullPage: true });
       await clickText(p, "疲労度", "button"); await sleep(200);
     }
-    await clickText(p, "体調 良い"); await clickText(p, "記録する"); await sleep(1200);
+    await clickText(p, "記録する"); await sleep(1200);
     await clickText(p, "ホーム", "nav button"); await sleep(500);
     t = await text(p);
     ok(t.includes("今日の練習日誌は記録済み") && t.includes("練習日誌 4日連続") && !t.includes("今日の練習日誌を記録する"), "記録すると「記録済み」に変わり、連続記録が伸びる");
@@ -848,9 +848,9 @@ try {
     ok(t.includes("よくある質問") && t.includes("Mini Hurdle の「狭め」はどのくらい？") && !t.includes("身長と同じくらいの幅です。"), "メニューに「よくある質問」が出る（答えは畳んである）");
     await clickText(p, "Mini Hurdle の「狭め」はどのくらい？"); await sleep(300);
     ok((await text(p)).includes("身長と同じくらいの幅です。"), "質問を押すと答えが開く");
-    await clickText(p, "連絡・面談", "nav button"); await sleep(800);
+    await clickText(p, "面談", "nav button"); await sleep(800);
     t = await text(p);
-    ok(t.includes("面談メモ") && t.includes("次回は2週間後。RDL の負荷は据え置き。") && t.includes("2026-10-05") && !t.includes("面談メモを追加"), "選手は「連絡・面談」で面談メモを読める（書き込みはできない）");
+    ok(t.includes("面談メモ") && t.includes("次回は2週間後。RDL の負荷は据え置き。") && t.includes("2026-10-05") && !t.includes("面談メモを追加"), "選手は「面談」で面談メモを読める（書き込みはできない）");
     ok(await noOverflow(p) && p.errs.length === 0, "横にはみ出さない・例外なし " + p.errs.join("|"));
 
     // 指導者：動画の登録・面談メモの追加・よくある質問の編集
@@ -1107,7 +1107,7 @@ try {
     await clickText(p, "練習日誌", "nav button"); await sleep(800);
     t = await text(p);
     ok(/いいね\s*学生トレーナー・医師/.test(t) && !t.includes("確認しました") && !t.includes("がんばろう"), "選手には、付いたリアクションと誰からかだけが出る");
-    ok(!(await p.$('button[aria-pressed]')), "選手はリアクションを押せない");
+    ok(!(await p.$('li[id^="report-"] button[aria-pressed]')), "選手はリアクションを押せない");
     ok(await noOverflow(p) && p.errs.length === 0, "横にはみ出さない・例外なし " + p.errs.join("|"));
     await p.close();
     // DB の更新（v39）前は、リアクションを出さない（コメントはそのまま）
@@ -1319,7 +1319,9 @@ try {
     // 選手のチャットには出さない
     const p2 = await newPage(makeState({ injuryDaysAgo: 20 }));
     await playerLogin(p2);
-    await clickText(p2, "連絡・面談", "nav button"); await sleep(500);
+    await clickText(p2, "練習日誌", "nav button"); await sleep(400);
+    await clickText(p2, "連絡", '[data-testid="diary-switch"] button'); await sleep(500);
+    ok((await text(p2)).includes("指導者とのチャット"), "練習日誌の「連絡」にチャットがある");
     ok(!(await p2.$('[data-testid="quick-replies"]')), "選手のチャットには、よく使う返事は出さない");
     await p2.close();
   });
@@ -1418,7 +1420,7 @@ try {
     await p.keyboard.press("Enter"); await sleep(1200);
     await p.type('[data-testid="player-login-name"]', "山田 太郎");
     await p.type('input[maxlength="4"]', "1111"); await p.keyboard.press("Enter"); await sleep(1500);
-    for (const label of ["ホーム", "補助トレ", "練習日誌", "連絡・面談", "使い方"]) {
+    for (const label of ["ホーム", "補助トレ", "練習日誌", "面談", "使い方"]) {
       await clickText(p, label, "nav button"); await sleep(500);
       const m = (await text(p)).match(bad);
       ok(!m, `選手「${label}」：表記がそろっている ${m ? "→ " + m[0] : ""}`);
@@ -1440,7 +1442,7 @@ try {
     await playerLogin(p);
     for (const e of await p.$$("button")) if ((await e.evaluate((n) => n.innerText.trim())) === "面談を申し込む") { await e.click(); break; }
     await sleep(600);
-    ok((await text(p)).includes("指導者とのチャット"), "ホームの「面談を申し込む」で、連絡・面談タブへ移動する");
+    ok((await text(p)).includes("面談予約") && !(await text(p)).includes("今週のふり返り"), "ホームの「面談を申し込む」で、面談タブへ移動する");
   });
 
   await step("通知のボタン", async () => {
@@ -1861,21 +1863,21 @@ try {
     ok((await p.$$('[data-testid="diary-dates"] [data-date]')).length === 7 && (await val("vas")) === "2", "直近7日の日付が並び、最初は今日（前回の値から）");
     ok((await p.$eval(`[data-date="${ago(2)}"]`, (n) => n.innerText)).includes("途中"), "日をまたいだ書きかけの日に「途中」と出る");
     await pick(2);
-    ok((await p.$eval('textarea[aria-label="やったこと・感じたこと"]', (n) => n.value)) === "途中まで" && (await val("vas")) === "4", "その日を選ぶと、書きかけの続きから書ける");
+    ok((await p.$eval('#diary-text', (n) => n.value)) === "途中まで" && (await val("vas")) === "4", "その日を選ぶと、書きかけの続きから書ける");
     await pick(1);
     ok(!!(await p.$('[data-testid="past-recorded"]')) && !(await p.$('[data-testid="daily-submit"]')), "記録済みの過去の日は「記録済み」と出て、二重に書けない");
     await pick(3);
     ok((await val("vas")) === "6" && (await p.$eval('[data-testid="report-prefill-note"]', (n) => n.innerText)).includes(`${Number(ago(4).slice(8, 10))}）`), "過去の日は、その日より前の記録の値から始まる");
     if (process.env.SHOT_DIR) await p.screenshot({ path: process.env.SHOT_DIR + "/past-diary.png" });
     ok(await noOverflow(p), "横にはみ出さない");
-    await clickText(p, "体調 良い"); await p.type('textarea[aria-label="やったこと・感じたこと"]', "あとから書いた");
+    await p.type('#diary-text', "あとから書いた");
     await p.click('[data-testid="daily-submit"]'); await sleep(1200);
     const sent = st.posts.filter((x) => x.p === "/rest/v1/reports").map((x) => x.b);
     ok(sent.length === 1 && sent[0].date === ago(3) && sent[0].honne === "あとから書いた", "選んだ日付で保存する " + JSON.stringify(sent[0]?.date));
     ok(!!(await p.$('[data-testid="past-recorded"]')) && (await p.evaluate(() => window.scrollY)) === 0, "記録すると「記録済み」に変わる");
     if (process.env.SHOT_DIR) await p.screenshot({ path: process.env.SHOT_DIR + "/past-diary-done.png" });
     await pick(2);
-    ok((await p.$eval('textarea[aria-label="やったこと・感じたこと"]', (n) => n.value)) !== "あとから書いた", "ほかの日に、書いた内容が残らない");
+    ok((await p.$eval('#diary-text', (n) => n.value)) !== "あとから書いた", "ほかの日に、書いた内容が残らない");
     await pick(0);
     ok((await val("vas")) === "2", "今日に戻ると、いちばん新しい日の値から（あとから書いた分は最新にならない）");
     await clickText(p, "もっと前の日"); await sleep(200);
@@ -1897,6 +1899,55 @@ try {
     ok(c.errs.length === 0, "例外なし " + c.errs.join("|"));
     await c.close();
   });
+  await step("練習日誌に写真・動画・連絡をまとめる（v15.76）", async () => {
+    const ldt = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    const media = [{ id: 77, public_url: `${API}/storage/v1/object/public/attachments/p-1/report/1.mp4`, kind: "video" }];
+    const shot = async (pg, n, full = false) => { if (process.env.SHOT_DIR) await pg.screenshot({ path: process.env.SHOT_DIR + "/" + n + ".png", fullPage: full }); };
+    const st = makeState({ injuryDaysAgo: 20, phase: 3 });
+    st.media = media;
+    const p = await newPage(st);
+    await playerLogin(p);
+    await clickText(p, "練習日誌", "nav button"); await sleep(600);
+    await shot(p, "diary-top"); await shot(p, "diary-full", true);
+    const order = await p.evaluate(() => ["sos-button", "diary-write", "vas"].map((k) => document.querySelector(`[data-testid="${k}"]`).getBoundingClientRect().top));
+    ok(order[0] < order[1] && order[1] < order[2], "SOS → 書く欄 → 数字の順に並ぶ " + order.map(Math.round));
+    ok((await p.$eval("#diary-text", (n) => n.placeholder)).startsWith("例）"), "書く欄に灰色の例が出る");
+    ok((await p.$$('input[type="file"]')).length === 1, "写真・動画を付ける所は1つだけ");
+    await p.type("#diary-text", "ジョグ20分");
+    await clickText(p, "リンクで付ける"); await sleep(300);
+    await p.type("div[role=dialog] input", "javascript:alert(1)"); await clickText(p, "付ける", "div[role=dialog] button"); await sleep(300);
+    ok((await text(p)).includes("リンクは https://") && !(await p.$('[data-testid="diary-media"] a')), "http(s) 以外のリンクは付けられない");
+    await clickText(p, "リンクで付ける"); await sleep(300);
+    await p.type("div[role=dialog] input", "https://youtu.be/abc"); await clickText(p, "付ける", "div[role=dialog] button"); await sleep(300);
+    ok(!!(await p.$('[data-testid="diary-media"] a[href="https://youtu.be/abc"]')) && !(await p.$('input[type="file"]')), "リンクを付けると、写真・動画のボタンは消える（どちらか1つ）");
+    await clickText(p, "つっぱり感");
+    await p.click('[data-testid="daily-submit"]'); await sleep(1200);
+    const sent = st.posts.find((x) => x.p === "/rest/v1/reports")?.b;
+    ok(sent && sent.honne === "ジョグ20分" && sent.video_url === "https://youtu.be/abc" && sent.pain_type === "tightness", "動画のリンクと痛みの種類も日誌に入る " + JSON.stringify(sent));
+    await clickText(p, "連絡", '[data-testid="diary-switch"] button'); await sleep(500);
+    let t = await text(p);
+    ok(t.includes("指導者とのチャット") && !t.includes("痛みの種類・動画リンク") && !(await p.$('input[type="file"]')) && !(await p.$('[data-testid="daily-record-form"]')), "連絡はチャットだけ（写真・動画や痛みの種類の入力は重ねない）");
+    await shot(p, "diary-talk");
+    ok(await noOverflow(p) && p.errs.length === 0, "横にはみ出さない・例外なし " + p.errs.join("|"));
+    await p.close();
+
+    const st2 = makeState({ injuryDaysAgo: 20, phase: 3 });
+    st2.media = media;
+    const row = { player_id: "p-1", vas: 2, mental: 4, fatigue: 5, sleep_quality: 8, honne: "" };
+    const yest = new Date(Date.now() - 86400000);
+    st2.reports = [
+      { ...row, id: 31, date: ldt(new Date()), pain_type: "tightness", attachment_id: 77, created_at: iso(new Date()) },
+      { ...row, id: 30, date: ldt(yest), video_url: "https://youtu.be/abc", created_at: iso(yest) },
+    ];
+    const c = await newPage(st2);
+    await coachLogin(c); await sleep(500);
+    await clickText(c, "山田 太郎"); await sleep(1200);
+    t = await text(c);
+    ok(t.includes("痛みの種類：") && t.includes("つっぱり感") && !!(await c.$("#report-31 video")) && !!(await c.$('#report-30 a[href="https://youtu.be/abc"]')), "指導者の練習日誌に、動画・リンク・痛みの種類が出る");
+    await shot(c, "diary-coach", true);
+    ok(await noOverflow(c) && c.errs.length === 0, "横にはみ出さない・例外なし " + c.errs.join("|"));
+    await c.close();
+  });
   await step("怪我をしていない選手の毎日の記録（v15.40）", async () => {
     const ldt = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
     const ld = (off) => ldt(new Date(Date.now() + off * 86400000));
@@ -1910,16 +1961,14 @@ try {
     ok(!navs.some((x) => x.includes("補助トレ")) && !t.includes("PHASE") && !t.includes("復帰ロードマップ") && !t.includes("補助トレーニング"), "怪我なしの選手にはメニュー・PHASE・ロードマップを出さない " + navs.join(","));
     await clickText(p, "練習日誌", "nav button"); await sleep(500);
     ok(!!(await p.$('[data-testid="daily-record-form"]')) && !(await p.$('input[data-testid="vas"]')), "毎日の記録が1つのカードに出る（患部の痛みは出さない）");
-    await clickText(p, "記録する"); await sleep(300);
-    ok((await text(p)).includes("体調の「良い」か「悪い」を選んでください"), "体調を選ばずに送ると案内が出る");
-    await clickText(p, "体調 悪い");
+    ok(!(await text(p)).includes("体調") && !(await p.$('[data-testid="stamps"]')) && !(await p.$('[data-testid="pain-type"]')), "体調のボタン・スタンプは出さない。痛みがなければ痛みの種類も出さない");
     await clickText(p, "あり"); await sleep(200);
     await p.click('[data-testid="body-map"] [data-site="thigh_front_r"]'); await sleep(200);
-    await clickText(p, "つかれた");
+    await clickText(p, "鈍い痛み"); await sleep(100);
     await clickText(p, "記録する"); await sleep(1200);
     const sent = st.posts.find((x) => x.p === "/rest/v1/reports")?.b;
-    ok(sent && sent.condition === "bad" && sent.sleep_hours === 7 && sent.practice_minutes === 90 && sent.session_rpe === 5 && sent.entered_by === "self" && sent.stamp === "tired" && sent.vas === 3 && sent.fear_level === null,
-      "体調・睡眠時間・練習時間・きつさ・スタンプを送り、痛みは部位の強さの最大 " + JSON.stringify(sent));
+    ok(sent && !("condition" in sent) && sent.pain_type === "dull" && !("video_url" in sent) && sent.sleep_hours === 7 && sent.practice_minutes === 90 && sent.session_rpe === 5 && sent.entered_by === "self" && sent.stamp === null && sent.vas === 3 && sent.fear_level === null,
+      "睡眠時間・練習時間・きつさ・痛みの種類を送り、痛みは部位の強さの最大 " + JSON.stringify(sent));
     ok((st.painSites || []).some((x) => x.site === "thigh_front_r" && x.intensity === 3 && x.report_id), "痛みの部位と強さを練習日誌に結びつけて保存する");
     ok((await text(p)).includes("記録しました"), "送ると「記録しました」と出る");
     await clickText(p, "SOS"); await sleep(300);
@@ -1984,8 +2033,7 @@ try {
     ok(!!(await c.$('[data-testid="chart-pain"]')), "ボタンで痛みのグラフを足せる");
     await c.click('[data-testid="proxy-open"]'); await sleep(300);
     // 画面下のタブの下に隠れていると、タブを押してしまうため、画面の中央まで送ってから押す
-    await c.$eval('[data-testid="daily-record-form"] [data-testid="condition-buttons"] button', (n) => n.scrollIntoView({ block: "center" })); await sleep(200);
-    await c.click('[data-testid="daily-record-form"] [data-testid="condition-buttons"] button'); await sleep(100);
+    await c.$eval('[data-testid="daily-submit"]', (n) => n.scrollIntoView({ block: "center" })); await sleep(200);
     await c.click('[data-testid="daily-submit"]'); await sleep(1000);
     const proxy = st2.posts.filter((x) => x.p === "/rest/v1/reports").pop()?.b;
     ok(proxy && proxy.player_id === "p-2" && proxy.entered_by === "staff" && proxy.entered_by_role === "coach", "指導者が代わりに記録すると、入力した人が残る " + JSON.stringify(proxy && { by: proxy.entered_by, role: proxy.entered_by_role }));
