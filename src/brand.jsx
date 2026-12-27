@@ -186,8 +186,8 @@ export function TeamLap({ members, onSelect, children }) {
   );
 }
 
-// 日報を送ったあとに押される判子
-export function SentStamp({ date = new Date(), label = "送信済み", size = 92 }) {
+// 練習日誌を記録したあとに押される判子
+export function SentStamp({ date = new Date(), label = "記録済み", size = 92 }) {
   return (
     <span className="stamp-in inline-flex shrink-0 flex-col items-center justify-center rounded-full border-[3px] border-green-600 text-green-600" style={{ width: size, height: size }}>
       <span className="font-num leading-none" style={{ fontSize: size * 0.34 }}>
