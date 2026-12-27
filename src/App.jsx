@@ -357,7 +357,7 @@ function errText(err) {
 
 // 画面右上に表示するビルド識別子。
 // デプロイが反映されているかを一目で確認するためのもの。
-const APP_BUILD = "v15.83";
+const APP_BUILD = "v15.84";
 // 種目の動画の「共通の動画」を書き換えられる組織（v51。ほかの組織の指導者が登録した動画は、その組織にだけ出る）。
 // 新しい組織のひな形でもあるので、管理者画面から削除できない（v61）
 const VIDEO_MASTER_ORG = "keiotf";
@@ -9183,8 +9183,6 @@ function GuideSection({ title, tab, shot, alt, notes }) {
 
 // onStart：初めての選手のとき。最後まで読んで「はじめる」を押すと、アプリの画面に移る
 function UsageGuideTab({ protocol, onStart }) {
-  // 「続ける種目」の説明は、その設定を持つプロトコルの選手にだけ出す
-  const rule = protocol?.continueRule ?? null;
   return (
     <>
       <div className="card-flush relative pb-14 lg:pb-20" data-testid="usage-guide">
@@ -9198,7 +9196,6 @@ function UsageGuideTab({ protocol, onStart }) {
             "「今日のメニューと気づき」に、やった練習と感じたことを書きます。",
             "続けて、疲労・睡眠・気分・痛みなどを選んで記録します。",
             "見てほしい動きは、写真か動画を付けます。",
-            "書きかけでアプリを閉じても、続きから書けます。書けなかった日は、上の日付を選べばあとから書けます。",
           ]}
         />
         <GuideSection
@@ -9226,10 +9223,11 @@ function UsageGuideTab({ protocol, onStart }) {
               title="PHASE は、|復帰までの段階"
               tab="home"
               shot="phase"
-              alt="ホームのトラック。いまの PHASE が大きな数字で出る"
+              alt="ホームのトラック。いまの PHASE の大きな数字と、全体復帰までの日数の目安"
               notes={[
                 `復帰までの道のりを、PHASE 1 から PHASE ${phaseCountOf(protocol)} に分けています。`,
                 "ホームのトラックの大きな数字が、いまいる PHASE です。",
+                "同じ受傷の選手の記録があると、全体復帰までの日数の目安も出ます。写真の数字は例です。",
               ]}
             />
             <GuideSection
@@ -9259,20 +9257,11 @@ function UsageGuideTab({ protocol, onStart }) {
         )}
       </div>
 
-      {rule && (
-        <section className="card">
-          <h3 className="heading" data-testid="guide-rule">{rule.title}</h3>
-          <p className="mt-2 text-[15px] leading-7 text-slate-900">{rule.text}</p>
-          <p className="mt-2 text-[15px] leading-7 text-slate-900">PHASE {rule.fromPhase} 以降、「補助トレ」の一番上にいつも表示されます。</p>
-        </section>
-      )}
-
       <section className="card">
         <h3 className="heading">ほかにできること</h3>
         <dl className="mt-3 divide-y divide-slate-200">
           {[
             ["chat", "面談を申し込む", "話を聞いてほしいときに。指導者に通知が届きます。公開中の枠があれば、その場で予約できます。"],
-            ["more", "通知を受け取る", "返信や面談の決定が、スマホに届きます。内容は表示されません。"],
             ["more", "受傷日を登録する", "同じ受傷の先輩が最後の PHASE に入るまでの平均期間が出ます。"],
           ].map(([key, name, text]) => {
             const t = PLAYER_TAB_DEFS.find((d) => d.key === key);
