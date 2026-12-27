@@ -8,7 +8,7 @@
 // ============================================================
 import puppeteer from "puppeteer-core";
 import { spawn, execSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 const ROOT = new URL("../../", import.meta.url).pathname;
@@ -2393,18 +2393,15 @@ try {
       return p;
     };
     const tab = async (p, label) => { await clickText(p, label, "nav button"); await sleep(900); await p.addStyleTag({ content: "nav{opacity:0!important}" }); };
-    // from の上端から to の下端までを、画面の幅いっぱいで切り取る。marks は番号を付ける場所（写真の中の位置を % で残す）
-    const allMarks = {};
-    const crop = async (p, name, from, to, { top = 12, bottom = 12, marks = [] } = {}) => {
-      const r = await p.evaluate((a, b, ms) => {
+    // from の上端から to の下端までを、画面の幅いっぱいで切り取る
+    const crop = async (p, name, from, to, { top = 12, bottom = 12 } = {}) => {
+      const r = await p.evaluate((a, b) => {
         const all = (q) => (q.startsWith("text:") ? [...document.querySelectorAll("body *")].filter((n) => n.innerText?.includes(q.slice(5)) && ![...n.children].some((c) => c.innerText?.includes(q.slice(5)))) : [...document.querySelectorAll(q)]);
         const box = (q) => { const n = all(q)[0]; if (!n) throw new Error("写真の範囲が見つからない: " + q); return n.getBoundingClientRect(); };
-        const x = box(a), y = box(b), sy = window.scrollY;
-        return { y: x.top + sy, end: y.bottom + sy, marks: ms.map(([q, side]) => { const m = all(q).map((n) => n.getBoundingClientRect()).find((c) => c.top >= x.top - 20 && c.top <= y.bottom); return { x: side === "beside" ? m.right + 22 : side === "right" ? m.right : m.left, y: m.top + sy + (side === "right" ? 0 : Math.min(m.height / 2, 24)) }; }) };
-      }, from, to, marks);
+        return { y: box(a).top + window.scrollY, end: box(b).bottom + window.scrollY };
+      }, from, to);
       const y = Math.max(0, r.y - top), height = r.end - y + bottom;
       await p.screenshot({ path: `${process.env.GUIDE_DIR}/${name}.webp`, type: "webp", quality: 82, clip: { x: 0, y, width: 390, height }, captureBeyondViewport: true });
-      if (marks.length) allMarks[name] = r.marks.map((m) => ({ x: +((m.x / 390) * 100).toFixed(1), y: +(((m.y - y) / height) * 100).toFixed(1) }));
       ok(r.end > r.y, `写真 ${name}（高さ ${Math.round(height)}）`);
     };
     const p = await open(3);
@@ -2412,7 +2409,7 @@ try {
     await crop(p, "phase", '[data-testid="phase-track"]', "text:両脚Strength", { top: 20, bottom: 18 });
     await p.evaluate(() => document.querySelector("#gate-panel label input[type=checkbox]")?.click());
     await sleep(300);
-    await crop(p, "gate", "#gate-panel h4", "text:確認して次のPHASEへ進む", { top: 20, bottom: 24, marks: [["#gate-panel .divide-y > div:first-child button", "right"], ["text:確認して次のPHASEへ進む", "left"]] });
+    await crop(p, "gate", "#gate-panel h4", "text:確認して次のPHASEへ進む", { top: 20, bottom: 24 });
     await tab(p, "練習日誌");
     await p.addStyleTag({ content: ".sticky{position:static!important}" });
     await p.evaluate(() => {
@@ -2422,13 +2419,12 @@ try {
       document.activeElement?.blur();
     });
     await sleep(300);
-    await crop(p, "diary", '[data-testid="diary-switch"]', '[aria-label="気分 1"]', { bottom: 24, marks: [['[data-testid="sos-button"]', "right"], ["#diary-text", "right"], ["text:写真・動画を付ける", "beside"], ['[data-testid="fatigue"]', "right"]] });
+    await crop(p, "diary", '[data-testid="diary-switch"]', '[aria-label="気分 1"]', { bottom: 24 });
     await clickText(p, "連絡", '[data-testid="diary-switch"] button'); await sleep(600);
-    await crop(p, "chat", '[data-testid="diary-switch"]', "text:写真・動画を添付", { bottom: 24, marks: [['[data-testid="diary-switch"] button:nth-child(2)', "beside"], ["text:写真・動画を添付", "beside"]] });
+    await crop(p, "chat", '[data-testid="diary-switch"]', "text:写真・動画を添付", { bottom: 24 });
     const q = await open(4);
     await tab(q, "補助トレ");
-    await crop(q, "support", "text:Bilateral RDL", "text:次のステップ：", { top: 24, bottom: 28, marks: [["text:動きを見る", "beside"], ["text:やった", "right"], ["text:ステップ 1/", "right"]] });
-    writeFileSync(`${process.env.GUIDE_DIR}/marks.json`, JSON.stringify(allMarks, null, 2) + "\n");
+    await crop(q, "support", "text:Bilateral RDL", "text:次のステップ：", { top: 24, bottom: 28 });
   });
 } finally {
   try { await browser?.close(); } catch {}
