@@ -487,7 +487,7 @@ try {
     const p = await newPage(st);
     await playerLogin(p);
     let t = await text(p);
-    ok(t.includes("Strength / Eccentric は続ける") && t.includes("PHASE 4 から最後まで続ける"), "ホームに「続ける」の案内と、ロードマップの2本目の線が出る");
+    ok(t.includes("Strength / Eccentric は続ける") && !t.includes("から最後まで続ける"), "ホームに「続ける」の案内が出て、トラックの下の「最後まで続ける」の行は出ない（v15.86）");
     const adv = async () => p.$$eval("button", (a) => a.find((n) => n.innerText.includes("次のPHASEへ進む"))?.disabled);
     ok((await adv()) === true, "条件がそろっても、確認のチェックを入れるまで次のPHASEへ進めない");
     await p.evaluate(() => [...document.querySelectorAll("label")].find((l) => l.innerText.includes("Strength / Eccentric は続け")).querySelector("input").click());
@@ -553,7 +553,7 @@ try {
     const p = await newPage(makeState({ phase: 2, injuryDaysAgo: 3 }));
     await playerLogin(p);
     const t = await text(p);
-    ok(!t.includes("Strength / Eccentric は続ける") && t.includes("PHASE 4 から最後まで続ける"), "PHASE 3 までは案内を出さず、ロードマップの線だけ見せる");
+    ok(!t.includes("Strength / Eccentric") && !t.includes("から最後まで続ける"), "PHASE 3 までは、ホームに続ける種目のことを出さない（v15.86）");
     ok(!t.includes("ことを確認しました"), "PHASE 2→3 では確認のチェックは求めない");
   });
 
@@ -569,7 +569,7 @@ try {
     await finishGuide(p);
     await clickText(p, "ホーム", "nav button"); await sleep(500);
     t = await text(p);
-    ok(!t.includes("Strength / Eccentric") && !t.includes("から最後まで続ける") && !t.includes("ことを確認しました"), "ホーム：案内・ロードマップの2本目の線・確認のチェックが出ない");
+    ok(!t.includes("Strength / Eccentric") && !t.includes("から最後まで続ける") && !t.includes("ことを確認しました"), "ホーム：案内・確認のチェックが出ない");
     ok((await p.$$eval("button", (a) => a.find((n) => n.innerText.includes("次のPHASEへ進む"))?.disabled)) === false, "条件がそろえば、チェックなしでそのまま進める");
     await clickText(p, "補助トレ", "nav button"); await sleep(900);
     t = await text(p);
@@ -2437,9 +2437,8 @@ try {
       await p.screenshot({ path: `${process.env.GUIDE_DIR}/${name}.webp`, type: "webp", quality: 82 });
       ok(at >= 0 && at < 720, `写真 ${name}（画面の上から ${Math.round(at)}）`);
     };
-    // PHASE の写真：復帰までの目安が出ている画面。名前と「続ける種目」の行は写さない（作者の指示 2026-12-27）
+    // PHASE の写真：復帰までの目安が出ている画面。名前は写さない（作者の指示 2026-12-27）
     const h = await open(3, undefined, (st) => {
-      st.protocolRows = rows.map((x) => ({ ...x, continue_rule: null }));
       st.remaining = [{ phase_number: 3, sample_size: 5, avg_days: "48.0", min_days: 41, max_days: 56 }];
       st.phaseHistory = [{ id: 1, player_id: "p-1", phase_number: 3, entered_at: iso(new Date(now.getTime() - 6 * 86400000)), left_at: null }];
       st.reports = [4, 4, 3, 3, 2, 2].map((vas, i) => ({ id: i + 1, player_id: "p-1", date: dayStr(i - 6), vas, fatigue: 3, sleep: 7, mental: 3, created_at: iso(new Date(now.getTime() - (6 - i) * 86400000)) }));
