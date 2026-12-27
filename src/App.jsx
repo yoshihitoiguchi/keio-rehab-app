@@ -357,7 +357,7 @@ function errText(err) {
 
 // 画面右上に表示するビルド識別子。
 // デプロイが反映されているかを一目で確認するためのもの。
-const APP_BUILD = "v15.85";
+const APP_BUILD = "v15.86";
 // 種目の動画の「共通の動画」を書き換えられる組織（v51。ほかの組織の指導者が登録した動画は、その組織にだけ出る）。
 // 新しい組織のひな形でもあるので、管理者画面から削除できない（v61）
 const VIDEO_MASTER_ORG = "keiotf";
@@ -13664,7 +13664,6 @@ function activeContinueRule(protocol, currentPhase) {
   return rule && currentPhase >= rule.fromPhase ? rule : null;
 }
 
-// ロードマップの下に出す2本目の線：PHASE 4 から最後まで続くことを絵で見せる
 // PHASE の進み具合。終わった PHASE は青、いまの PHASE だけオレンジ、これからは灰色（PHASE ごとに色を変えない）
 // 選手の画面の一番上の帯。ホームでは、復帰までの1周（トラック）を開いて見せる
 // PHASE が進んだ直後に、トラックを次の場所まで走らせて見せる
@@ -13693,8 +13692,6 @@ function PhaseMoved({ from, to, protocol, onClose }) {
 
 function PlayerBand({ player, protocol, phaseInfo, open }) {
   const count = protocol ? phaseCountOf(protocol) : 0;
-  const rule = protocol?.continueRule;
-  const continueFrom = rule && count > rule.fromPhase ? rule.fromPhase : null;
   return (
     <div className="-mx-4 bg-orange-500 px-4 pb-5 text-white lg:!-mx-8 lg:!max-w-none lg:px-8">
       <div className="flex items-end justify-between gap-3 pt-1">
@@ -13708,7 +13705,7 @@ function PlayerBand({ player, protocol, phaseInfo, open }) {
       {open && (
         <section aria-label="復帰ロードマップ" className="lg:flex lg:items-center lg:gap-12">
           <div className="mx-auto mt-4 max-w-[520px] lg:mx-0 lg:mt-1 lg:w-[480px] lg:shrink-0">
-            <TrackLap current={player.currentPhase} count={count} continueFrom={continueFrom}>
+            <TrackLap current={player.currentPhase} count={count}>
               <div className="flex items-end gap-2">
                 <span className="font-num text-[118px] leading-[0.78]">{player.currentPhase}</span>
                 <span className="pb-0.5 text-[15px] font-bold leading-snug">
@@ -13722,12 +13719,6 @@ function PlayerBand({ player, protocol, phaseInfo, open }) {
           <p className="mt-4 text-[22px] font-bold leading-snug lg:text-[32px]">{phaseInfo?.title}</p>
           <p className="mb-2 text-sm">{protocol?.name}</p>
           <RemainingToReturn player={player} protocol={protocol} />
-          {continueFrom && (
-            <p className="mt-1 flex items-center gap-2 text-sm">
-              <span className="h-[3px] w-5 shrink-0 bg-white" />
-              {rule.label}：PHASE {continueFrom} から最後まで続ける
-            </p>
-          )}
           </div>
         </section>
       )}

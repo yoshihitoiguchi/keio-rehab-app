@@ -44,9 +44,9 @@ function ovalPoint(inset, ratio) {
   return [cx - half + d, cy + r, 0, 1];
 }
 
-// 復帰までの1周。current / count まで白く塗る。続ける種目がある PHASE には内側に点線を引く
+// 復帰までの1周。current / count まで白く塗る
 // from を渡すと、その PHASE の位置から走り出す（PHASE が進んだとき）
-export function TrackLap({ current, count, continueFrom, from = 0, children }) {
+export function TrackLap({ current, count, from = 0, children }) {
   const { lane, lanes } = TRACK;
   const full = lane * lanes;
   const target = Math.min(100, Math.max(0, (current / count) * 100));
@@ -107,17 +107,6 @@ export function TrackLap({ current, count, continueFrom, from = 0, children }) {
             </g>
           );
         })}
-        {continueFrom && (
-          <path
-            d={ovalPath(full + 7)}
-            pathLength="100"
-            fill="none"
-            stroke="#fff"
-            strokeWidth="2.5"
-            strokeDasharray={`${100 - ((continueFrom - 1) / count) * 100} 100`}
-            strokeDashoffset={-((continueFrom - 1) / count) * 100}
-          />
-        )}
       </svg>
       <div className="absolute inset-0 flex items-center justify-center">{children}</div>
     </div>
