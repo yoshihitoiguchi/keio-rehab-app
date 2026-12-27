@@ -385,7 +385,7 @@ try {
     await shot("gate-report");
     await clickText(p, "使い方", "nav button"); await sleep(500);
     t = await text(p);
-    ok(t.includes("GATE によって復帰を進める") && t.includes("メニューを休む日は補助トレーニング") && t.includes("中止の基準に当てはまる日は、補助トレーニングも休みます"), "使い方に、GATE と補助トレーニングの説明が出る");
+    ok(t.includes("GATE によって復帰を進める") && t.includes("メニューを休む日は補助トレーニング") && t.includes("という日に取り組むトレーニングです") && !t.includes("補助トレーニングも休みます"), "使い方に、GATE と補助トレーニングの説明が出る");
     await shot("gate-guide");
     ok(p.errs.length === 0, "例外なし " + p.errs.join("|"));
   });
